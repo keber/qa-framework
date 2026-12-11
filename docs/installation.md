@@ -39,7 +39,7 @@ qa/
 ├── 03-test-cases/
 ├── 04-test-data/
 ├── 05-test-execution/
-├── 06-defects/open|resolved/
+├── 06-defects/open|disputed|resolved|recommendations/
 ├── 07-automation/
 │   ├── e2e/                        <- Playwright project (self-contained)
 │   │   ├── playwright.config.ts
@@ -95,7 +95,9 @@ npx qa-framework upgrade
 
 This overwrites only framework-owned files (`.github/skills/`, `.github/instructions/qa-framework.instructions.md`,
 `QA-STRUCTURE-GUIDE.md`) and migrates the `07-automation/` structure if upgrading from
-v1.5.x. Your specs, tests, and memory are never touched.
+v1.5.x. Your specs, tests, and memory are never touched. A framework-owned file your project
+edited is backed up to `.claude/qa-framework-backup/upgrade-to-<version>/` before it is
+overwritten, with a `TRIAGE.md` listing the lines the project added.
 
 Use `--dry-run` to preview without writing:
 
@@ -191,7 +193,10 @@ defaults (8-day sprint, 2-day manual testing timebox, `dd-mm-aaaa`, `America/San
 `decimalSeparator` (`","` or `"."`, otherwise derived from the locale) and
 `defectIdPrefix` (e.g. `"ACME"`, otherwise derived from `project.name`).
 `qa-investigador` gets Playwright MCP browser tools only for `parallelLanes.lanes[]`
-entries with an `mcpNamespace` (pattern `^mcp__[A-Za-z0-9_-]+__$`).
+entries with an `mcpNamespace`: either the MCP server name from `.mcp.json`
+(e.g. `"playwright-qauser"`, pattern `^[A-Za-z0-9_-]+$`) or its tool prefix
+(e.g. `"mcp__playwright-qauser__"`, pattern `^mcp__[A-Za-z0-9_-]+__$`). A server name is
+normalized to the prefix. A value that starts with `mcp__` must be a complete prefix.
 - `ADO_PLAN_ID` - Test Plan ID (can also go in `module-registry.json`)
 - `ADO_SUITE_ID` - Suite ID
 

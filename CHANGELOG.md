@@ -7,6 +7,582 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.14.0] - 2026-12-11
+
+### Added
+
+- **Rule 13: ADO work item full-content read (BLOCKING).** Both agent rule files
+  (`.claude/rules/qa-framework.md` and `.github/instructions/qa-framework.instructions.md`)
+  now require reading a work item in full before any conclusion about it - Type, Title,
+  State and Reason, every content field (Description, Repro Steps, Acceptance Criteria),
+  every embedded or attached image, every comment, and the parent/child hierarchy - as
+  defined by the shipped `qa-ado-integration/references/ado-workitem-full-read-protocol.md`,
+  which the rule names at its installed path. A sub-agent's conclusion without the full
+  read is provisional. Two consumer projects had hand-added this rule.
+- **Rule 14: PowerShell authorization travels to sub-agents (BLOCKING).** When the
+  project authorizes PowerShell for its QA scripts the agent may run it, and it must copy
+  that authorization verbatim into every sub-agent prompt: sub-agents do not inherit it
+  and otherwise refuse the work. Grants nothing when the project has not authorized
+  PowerShell. The Claude Code dispatcher protocol carries it in the worker prompt.
+  Rules are appended, so rules 0 to 12 keep their numbers.
+- **Framework-owned header in both rule files.** Each file now says that upgrade
+  overwrites it (an edited copy is backed up under `.claude/qa-framework-backup/`) and
+  that project rules belong in `.claude/rules/<project>.md` or
+  `.github/instructions/<project>.instructions.md`.
+- **Cross-module and cascading-field dependency discovery (module analysis and specs).**
+  New section 2.7 of `skills/qa-module-analysis/references/exploration-checklist.md`,
+  linked from Phase 2 and Phase 4 of the skill: for every dynamic field, identify what
+  feeds its options, exercise the driver with 2-3 values and the network capture,
+  record the real endpoint, and find the validity condition of the upstream record when
+  the data comes from another module. Findings become a business rule of the new type
+  `Dependency` (depends on, scoping field, upstream validity condition, real endpoint
+  observed, values tried) in `spec-file-formats.md` and `qa-spec-generation`, and a row
+  of a new "Upstream dependencies" table in the `04-test-data.md` format. New
+  anti-pattern in both skills: declaring a field empty or unused after one value.
+- **ADO Conditional Access warning.** `qa-ado-integration` explains error `VS403463`
+  (an Entra Conditional Access policy rejected the network or device; the PAT is not the
+  cause and regenerating it does not help), how to read the `X-TFS-ServiceError` header
+  in PowerShell 5.1 and 7, and what to do, with a troubleshooting row. The skill also
+  states its direction: local to ADO only; execution results are pulled by the
+  `qa-reporte-ejecucion` agent.
+- **Folder guide.** `docs/folder-structure-guide.md` (installed as
+  `qa/QA-STRUCTURE-GUIDE.md`) shows the `historical/sprint-{N}/` tree and the three
+  sprint closeout documents, separates them from the run-level execution report, and
+  adds a "Project additions" section: project rules go in `.claude/rules/<project>.md`
+  and `.github/instructions/<project>.instructions.md`, project documents in
+  `qa/00-standards/`, instead of framework-owned files that `upgrade` overwrites.
+- **`upgrade` keeps every project edit to a framework-owned file recoverable (WP5.3).**
+  The skills, `.claude/commands/qa-*.md`, `.claude/rules/qa-framework.md`,
+  `.github/instructions/qa-framework.instructions.md` and `qa/QA-STRUCTURE-GUIDE.md` are
+  still overwritten, so framework improvements keep arriving, but only after an ownership
+  check:
+  - A file equal to a version the framework shipped (BOM, CRLF and the rendered version
+    number ignored), or carrying an intact generated marker, is overwritten as before.
+  - Any other file is the project's edit (including a hand-written command): it is copied
+    to `.claude/qa-framework-backup/upgrade-to-<version>/`, under its relative path without
+    the leading dot (`.claude/rules/qa-framework.md` -> `claude/rules/qa-framework.md`),
+    then overwritten, and `upgrade` warns with the backup path. No agent loads that folder.
+    A folder that already exists is never reused (`-run2`, `-run3`, ...), so no backup is
+    overwritten; a run with nothing to back up creates nothing.
+  - `TRIAGE.md` in that folder lists, per file, the lines the project added to the
+    shipped version it came from (the closest by line overlap, named in the report), to
+    decide line by line: already in the framework, move to a project-owned file, or
+    propose upstream. Characters outside ASCII and Latin letters appear as `<U+XXXX>`.
+    Every block of quoted project lines is a fenced code block, so the project's own
+    headings (`## ...`, `# ...`) never compete with the report's per-file headings; the
+    fence is one backtick longer than the longest backtick run in the block (minimum 3),
+    so quoted ```` ``` ```` fences cannot close it.
+  - Every path that removes or moves a project file goes through the same backup first,
+    and the change happens only once the copy (`COPYFILE_EXCL`) has succeeded; if it
+    fails, the file is left untouched and `upgrade` exits with an error. This covers
+    removing a QA-only `.github/copilot-instructions.md` and stripping the QA section
+    from one with custom content (both listed whole in `TRIAGE.md`, since that file has
+    no shipped baseline), and the v1.5.x and v1.6.x layout migrations that move
+    `qa/07-automation/` files and folders and pre-v1.7.0 test plans (backed up as they
+    were, and listed in `TRIAGE.md` with their new location).
+  - A marker-less agent is now backed up to the same run folder
+    (`claude/agents/<name>.md`) instead of `.claude/qa-framework-backup/agents/`; backups
+    already there stay where they are.
+  - What was shipped comes from `scripts/lib/ownership-manifest.json` (about 30 KB): whole
+    file and per-line hashes of every released version of each file, generated from the
+    release tags by `npm run build:ownership-manifest` (a repository script, not
+    published; `upgrade` never runs git). A test fails until it is regenerated after any
+    change to a skill, one of those templates, the guide or the command text.
+- **Generated commands carry the ownership marker** (`<!-- qa-framework:generated
+  sha256=... -->`), like the agents since 1.14.0-rc.6.
+
+- **Credential policy for Azure DevOps access (guidance).** New reference
+  `skills/qa-ado-integration/references/credential-policy.md`, linked from the skill:
+  three tiers by lifetime and blast radius (identity: the organization-wide PAT;
+  context: non-secret project and variable names, versioned in
+  `qa/qa-framework.config.json`; secrets: per-project values), where each tier lives on
+  a developer machine and in CI (process environment variable, file outside the
+  repository or gitignored, vault or pipeline secret), least privilege, rotation and
+  revocation, and hard rules (no secret persisted as a user environment variable, no
+  credential file copied into a worktree, variables reported by name, never by value).
+  It defines the read/write split: `ADO_PROJECT_READ` / `ADO_PROJECT_WRITE` for the
+  target projects and `ADO_PAT_READ` / `ADO_PAT_WRITE` so read-only tooling never holds
+  write scope, with `ADO_PROJECT` / `ADO_PAT` set per process as the fallback the
+  current scripts read. The shipped ADO scripts now read the write variables (see
+  "ADO scripts: read/write credential split" under Changed).
+- **ADO: `publish-results.ps1` and idempotent `create-issue.ps1`.** Verified with mocks
+  only; real Azure DevOps verification pending.
+  - `integrations/ado-powershell/scripts/publish-results.ps1` publishes manual results
+    from a JSON file (outcome and comment per test case or test point) as a test run
+    bound to the suite's test points, the way the Test Runner does: it reads the points
+    (following `x-ms-continuationtoken`), creates the run, records the outcomes and
+    closes the run. Everything is validated before the first write (outcomes, plan and
+    suite, exactly one point per test case); points that already have an outcome stop it
+    before a run is created unless `-Force`; a failure after the run exists names the run.
+  - `integrations/ado-powershell/scripts/create-issue.ps1` creates a Bug (or Issue) only
+    when no item for the same defect exists: a WIQL search by exact title and type, or by
+    a stable `-DedupKey` stored as a tag (checked exactly after the search), returns the
+    existing item instead. Supports priority, tags, area, iteration, Tested By and
+    Related links.
+  - Both have `-DryRun` (prints and returns every request, sends nothing, needs no PAT),
+    send every request through one `Invoke-AdoRest` function (UTF-8 byte bodies, UTF-8
+    decoded responses, Authorization never printed) and prefer
+    `ADO_PROJECT_WRITE` / `ADO_PAT_WRITE`. Documented in
+    `skills/qa-ado-integration/references/scripts-and-config.md` and the integration
+    README; `test/ado-powershell.test.js` covers them with mocked HTTP.
+- **PR review rubric template: `qa/00-standards/pr-review-rubric.md`.** What QA
+  certifies when it approves a pull request: the work item (not the PR) as the review
+  unit, criteria with citable codes in three escalation levels (Blocking -> Waiting for
+  author, Warning -> approve with a warning, Informational -> measured only), promotion
+  by team agreement, a suspended-criteria table with the reason and the condition to
+  resume, vote and comment rules (one comment per PR; a warning comment is published
+  Closed or Resolved where policy requires resolved comments, or it blocks the merge),
+  and a review report template that keeps "Observations for QA" and "Limitations of
+  this analysis" apart from the verdict. `init` installs it when missing and `upgrade`
+  delivers it to existing projects when missing; neither ever overwrites it (a
+  `STANDARDS_DOCS` entry). The `qa-ado-integration` skill points to it.
+
+- **Fourth defect category: `qa/06-defects/recommendations/`.** For findings that
+  violate no business rule (technical debt, usability, accessibility, testability,
+  latent risk). A recommendation has its own `REC-{PREFIX}-NNN` numbering, never
+  justifies a `test.fail()` or a defect marker and is not opened as a Bug; a defect
+  reclassified as a recommendation leaves its `DEF-` number retired. `init` creates the
+  folder with a README; `upgrade` adds it to existing projects that have `06-defects/`
+  (only a missing folder or README is written, nothing existing is touched) and skips it
+  when the project already keeps the same category in `06-defects/improvements/`.
+  Rule 8 of `qa-framework.instructions.md` and `.claude/rules/qa-framework.rules.md`,
+  `qa-automation` (Step 4b and `references/defect-polarity.md`), `qa-maintenance`
+  (`references/update-rules.md`), `qa-test-cases`, `qa-test-stabilization`, the defect
+  report template, the `AGENTS.md` template, the `qa-reporte-ejecucion` agent and the
+  docs now list the four categories. The folder list and READMEs live in
+  `scripts/lib/defect-categories.js`, shared by `init` and `upgrade`.
+- **`qa-framework clock`: real date and time from the OS clock.** Agents have no
+  perception of the current date and invent one when a report needs a stamp. The new
+  command prints the OS time in an explicit IANA time zone and always names it
+  (`--tz`, else `QA_TIMEZONE`, else the OS zone; an invalid zone is an error, never a
+  silent fallback); `--date` prints `YYYY-MM-DD`, `--json` the full record. It is fully
+  offline: it reads the OS clock only and loads no network module (a test reads the
+  source to keep it that way). Ships with the package CLI, so there is
+  no scaffold file to upgrade. Documented in `qa-maintenance`, `qa-test-stabilization`,
+  the `AGENTS.md` template (rule H1) and the `qa-reporte-ejecucion` agent.
+
+- **Opt-in Playwright projects in the automation scaffold.** Suites that write, slow
+  suites and the login flow (`*.writes.spec.ts`, `*.slow.spec.ts`, `*.login.spec.ts`)
+  run in the projects `writes`, `slow` and `login-flow`, which `npm test` never
+  registers: they run only with `npm run test:<name>`, `--project <name>` or
+  `QA_RUN_<NAME>=1`. Every lane project ignores those suffixes. The new
+  `e2e/scripts/run-opt-in.js` launcher starts Playwright with `spawnSync` and no shell,
+  so the npm scripts work the same on Windows and Linux. The config writes the
+  selection back to the environment so Playwright workers register the same projects
+  (`resolveOptInProjects()` and `optInEnvVar()` in `global-setup-guards.js`). New
+  projects get the `test:login-flow`, `test:writes` and `test:slow` scripts from `init`;
+  `upgrade` never edits `package.json` and prints the lines to add instead.
+- **Login only in global setup.** `global-setup.ts` is documented as the only place a
+  login happens, in a browser that records nothing; tests start from the lane
+  `storageState`, so credentials and the login request never reach a trace, video or
+  screenshot. The `setup` project records nothing. `fixtures/auth.ts` `loginAs()` is
+  now only for tests of the login flow itself: it refuses to run, before touching the
+  page, in a project that records trace, video or screenshot, or outside a running test
+  (`capturedArtifacts()` is exported). Guide in `qa-automation`
+  (`references/session-and-opt-in-projects.md`).
+- **`upgrade` reports in-test logins.** Every `loginAs(` call outside a
+  `*.login.spec.ts` is listed with file and line ("Login safety"). While any exists, a
+  pristine `fixtures/auth.ts` is not refreshed, so those tests keep running until they
+  move to `storageState`. `run-opt-in.js` is delivered per file: installed when absent,
+  refreshed when pristine, kept with a warning when edited. A pristine
+  `playwright.config.ts` is not refreshed while a spec under `tests/` already ends in
+  `.login.spec.ts`, `.writes.spec.ts` or `.slow.spec.ts`, because the new config would
+  silently move it out of the default suite; the files are listed with what to do. In a
+  project without lane scripts this keeps the whole older setup.
+
+- **`AGENTS.md` review-rulebook template (`qa/00-standards/agents-md-template.md`).** The
+  ten-section structure that several projects converged on independently: security (`S*`),
+  character encoding, assertion integrity (`A*`), specification traceability (`T*`),
+  framework structure (`E*`), verification tools (`H*`), scope restrictions (`L*`),
+  automation (`P*`), commit messages (`C*`) and "what NOT to report as a finding", an
+  anti-noise table for recurring false positives from AI reviewers. Automation carries a
+  tracked exceptions register: no exception without an ID, a live-verified justification
+  and a new-callers clause, so reviewers stop re-reporting known exceptions. English with
+  `{{PLACEHOLDER}}` values. `init` installs it under `qa/00-standards/` when missing and
+  points to it from `qa/AGENT-NEXT-STEPS.md`; it never writes a root `AGENTS.md`, which
+  several coding agents load automatically and which belongs to the project. `upgrade`
+  delivers the template under `qa/00-standards/` to projects that do not have it, never
+  overwrites an existing copy and never creates or edits a root `AGENTS.md`.
+- **Defect-suite polarity helper (`qa/07-automation/e2e/fixtures/defects.ts`).** A test
+  asserts what the specification requires; when an open defect makes it fail, it is
+  marked instead of being bent to the current behaviour, so the run stays green while
+  the defect reproduces and goes red the day the behaviour changes.
+  `expectOpenDefect(id, reason, assertions)` marks the test as an expected failure only
+  when an assertion fails, rethrows an `InfraError` unmarked and fails with
+  `<id> no longer reproduces` when every assertion passes; `openDefect(id, reason)` is
+  the bare `test.fail` marker; `InfraError` separates session, availability,
+  response-shape, timeout and selector failures from product defects. Both markers
+  refuse to hide a failure that happened before them. `DEFECTS_DIAG=1` disables the
+  markers to confirm a test fails because of the defect. TypeScript, no new dependency.
+  Guide in `qa-automation` (`references/defect-polarity.md`, prescribed order and
+  example); the skill now points API tests to `qa-api-integration`. `init` installs the
+  helper; `upgrade` delivers it to projects that do not have it and never overwrites a
+  project's own `defects.ts`. The `00-standards` table of the folder-structure guide
+  now lists `write-safety-policy.md` and `api-testing-conventions.md`.
+- **`qa-performance-k6` skill and k6 load scaffold (`qa/07-automation/load/k6/`).** A tenth
+  skill, an optional stage with no pipeline order dependency, for targeted performance runs
+  of one or a few named endpoints: single-endpoint timing, or baseline vs candidate under
+  concurrent load. It carries the ISTQB (CT-PT) framing: the test type named before the run
+  (`testType` is required); percentiles and throughput, never the average alone; exit
+  criteria declared before the run, with their source, never fitted to the result; baseline
+  vs candidate with a declared comparison criterion; the data volume behind each result;
+  server-side monitoring. It implements sections 6 and 7 of the write-safety policy instead
+  of restating them, and the runner enforces them before k6 starts: the plan's `baseUrl`
+  must be on the host of `project.qaBaseUrl` and never contain `prod`; a write endpoint
+  (POST, PUT, PATCH, DELETE; a POST may be declared a query with who confirmed it and how)
+  runs as one call unless the plan carries a `concurrentWrite` authorization from the write
+  approver, dated the day of the run, with a cap on VUs and on iterations or duration that
+  the load must respect, the records it leaves behind and where the confirmation is
+  recorded; a plan with any write runs only with `--allow-writes`; a write names its write
+  catalog entry. Each refusal names the rule and the policy section. Credentials never go in
+  a plan: `auth.sessions` names an environment variable or a gitignored file (the runner
+  refuses a session file that git does not ignore), values reach k6 only through the child
+  process environment and are never printed. Without k6 the runner stops and installs
+  nothing. The report (summary against the exit criteria, baseline vs candidate,
+  configuration, per-endpoint avg/min/med/p90/p95/p99/max and throughput, status codes,
+  checks, global metrics, limitations, all metrics, the plan) marks an endpoint with any
+  failed call as INVALID, never met; it is rebuilt from saved files with `build-report.js`.
+  The k6 script imports no remote module. `init` installs the scaffold and the skill;
+  `upgrade` delivers the skill and its `/qa-performance-k6` command to existing projects,
+  but not the scaffold (the skill says how to copy it from the package). Ported from the
+  k6 performance skill written by `marcela.berriosc` in a consumer project; its
+  project-specific acceptance criteria were not carried over.
+- **`qa-api-integration` skill and API testing conventions (`qa/00-standards/api-testing-conventions.md`).**
+  A ninth skill, for the API track of stage 5 (automation; not a new stage), written
+  against the integration scaffold and the write-safety policy as they ship: adding a read
+  endpoint (append at the end when ids follow catalog order; stable ids derived from the
+  route for generated catalogs); the response contract and why "responds 200" proves
+  nothing; asserting what the specification requires, with `test.fail()` and an open
+  defect when the API departs from it; the session (its validity decided by the server,
+  not by the age of a file; tests that need it fail instead of skipping); enabling a
+  write for a new entity (`references/enabling-writes.md`); the four-step endpoint
+  discovery method with its known limits (`references/endpoint-discovery.md`, a
+  documented method, no shipped code); case ids `API-{GROUP}-{NNN}` and file names. The
+  conventions document holds the project's own values and observations and refers to the
+  skill and the policy instead of restating them. Listed in the pipeline tables of both
+  rules templates, with its `/qa-api-integration` command. Ported from the API testing
+  conventions written by `marcela.berriosc` in a consumer project. `init` installs both;
+  `upgrade` delivers the skill and its command to existing projects, but not the
+  conventions document (standards documents are not handled by `upgrade` yet).
+- **Write-safety policy (`qa/00-standards/write-safety-policy.md`).** One written policy
+  for every automated test that can change data, referenced by API and by load and
+  performance testing instead of two separate rule sets. Read-only by default; four write
+  gates in order (opt-in variable, catalog entry with recorded approval and scope, hard
+  exclusions in code independent of the catalog, writes only to records the test created,
+  with an ambiguous lookup failing); the `isolated` / `syncs` / `forbidden` scope taxonomy;
+  default exclusion categories that a project may extend but never shrink; the idempotent
+  lifecycle of a test record when the system has no delete, with its declared cost; writes
+  under load limited to a single timed call unless explicitly requested, capped and
+  confirmed; runs only against `project.qaBaseUrl`; and an explicit slot for each project
+  to name its write approver. Ported from the work of `marcela.berriosc` in a consumer
+  project. Installed by `init` for new projects and by `upgrade` for existing ones when
+  missing (an existing copy is never touched).
+- **API integration scaffold implements the write-safety policy (`qa/07-automation/integration/`).**
+  The scaffold was a skeleton with one placeholder test; it is now a read-only API test
+  project with an explicit write opt-in. `scripts/api-guard.js` (plain JavaScript, unit-tested
+  with `node --test`) decides every call before anything is sent: reads only from
+  `fixtures/read-catalog.ts` with the catalogued method; writes only through the four gates
+  in the policy's order (`QA_API_WRITE=1`, set only by the new `npm run test:write`; an
+  approved entry in `fixtures/write-catalog.ts` with who, when, scope and revert, `forbidden`
+  never passing; hard exclusions; a target record carrying the test prefix), then the
+  policy's environment check (host of `project.qaBaseUrl`, never production). Each
+  rejection names its gate. The hard exclusions ship as five default categories in
+  `scripts/hard-exclusions.js`; a project adds its own patterns in
+  `fixtures/project-exclusions.ts` and cannot remove or narrow the framework's (frozen
+  list, snapshot at load, removal keys refused). Fixtures `api` (authenticated) and
+  `anonymous`; a configurable response contract in `fixtures/contract.ts` whose default
+  requires JSON, because a gateway or single-page app can answer an unknown route with
+  HTTP 200 and its HTML page; offline security tests that run on every `npm test`; a model
+  write cycle for systems without delete. Tests that call the API skip with a message when
+  `QA_BASE_URL` is not set, and the config no longer fails at load time without a URL or
+  credentials. Mechanism ported from the work of `marcela.berriosc` in a consumer
+  project. Installed by `init` for new projects; `upgrade` refreshes a pristine
+  `playwright.config.ts` and `global-setup.ts` (both kept self-contained for that reason)
+  and delivers the new files as described below.
+- **`upgrade` delivers the 1.14 standards documents and the API guard to existing projects.**
+  Until now both reached new projects only, through `init`.
+  - `qa/00-standards/`: `init` and `upgrade` read one list,
+    `scripts/lib/standards-docs.js`. `upgrade` creates each missing document and never
+    touches an existing one, even when it differs from the template (the project edits
+    these: `write-safety-policy.md` names its write approver). The report says which were
+    created, which are up to date and which are kept as the project's own.
+  - Integration scaffold: the scripts, fixtures and tests of the API guard, listed with
+    their owner and imports in `scripts/lib/integration-guard-files.js`. A file is
+    delivered only together with every scaffold file it imports, so an upgraded project
+    never imports something missing or foreign. Framework logic (`scripts/*.js`,
+    `fixtures/base.ts`) is installed when missing and refreshed while pristine; catalogs,
+    exclusions, the response contract and the tests are the project's and are only
+    installed when missing. The first delivery is all-or-nothing for the scripts,
+    `base.ts` and the files `base.ts` imports. A project with its own `fixtures/base.ts`
+    receives nothing that imports it, and is told which files were not installed.
+  - A pristine pre-1.14 `tests/example.spec.ts`, which fails with "Invalid URL" under the
+    1.14 config when `QA_BASE_URL` is not set, is refreshed together with what it now
+    imports; when that is not possible the report says so. `package.json` is never
+    edited: a missing `test:write` script is reported with the line to add.
+- **ADO work item full-content read protocol (`qa-ado-integration`).** New reference
+  `skills/qa-ado-integration/references/ado-workitem-full-read-protocol.md`, linked from
+  the skill as a BLOCKING read rule: before classifying, scoping or concluding anything
+  about a Task, Bug, Issue or User Story, read Type, Title, State and Reason, the full
+  content fields, every embedded image, all comments and the parent/child hierarchy.
+  Three consumer projects had written this protocol separately after verdicts reached
+  from titles alone proved wrong. The contract is tool-agnostic; a PowerShell example
+  (depending on the separate `@keber/ado-powershell` package) and the equivalent REST
+  calls are given as one way to apply it.
+- **Rule 11 now ships both halves (`qa-framework.instructions.md` and `qa-framework.rules.md`).**
+  The rule only listed forbidden characters, so agents read it as "produce ASCII" and wrote
+  accent-free Spanish - a 98-99% incidence measured in four consumer projects, which each
+  patched it locally. Rule 11 (same number and title) now also requires content in the
+  project language (`conventions.language`) to be written correctly with its accents and
+  signs, says both halves travel together when the rule is restated for a sub-agent, skill,
+  agent definition or rubric, and defines verification as running
+  `check-forbidden-chars.js` and `check-spanish-accents.js` from
+  `node_modules/@keber/qa-framework/scripts/` and reporting their output. Guarded by
+  `test/rule-11.test.js`.
+
+- **Lane lock rule for Claude Code projects (`.claude/rules/qa-framework.md`).** Claude
+  Code does not read `.github/instructions/`, and the rules file it does read did not
+  mention lanes, so Claude Code projects got the stale-lane sweep with no rule saying who
+  keeps a lane alive - the setup of the 2026-08-22 incident. `templates/qa-framework.rules.md`
+  now carries rule 12 (same number and title as in `qa-framework.instructions.md`) and a
+  "Lane lock - Claude Code dispatcher protocol" section implementing
+  `docs/decisions/lane-heartbeat-caller.md`: the dispatcher runs a background heartbeat
+  pump (holder check, `heartbeat` every `min(5 min, QA_LANE_STALE_MINUTES / 4)`, ~20 min
+  lease), renews it only while the worker's output grows, stops a worker that went
+  silent for two leases before releasing, and always releases on completion. It also
+  defines how to verify a held lane, how to clear an orphaned one, and what travels in a
+  worker prompt (the worker is never made responsible for liveness). It does not use
+  `TaskOutput`, which consumer projects' local rules still name and Claude Code removed in
+  v2.1.277. `upgrade` overwrites the file, so existing projects receive it. Guarded by
+  `test/claude-rules.test.js`.
+
+### Changed
+
+- **Rule 8 renders the project's defect prefix.** `init` and `upgrade` render both rule
+  files through `scripts/lib/rules-template.js`, which takes the prefix from
+  `conventions.defectIdPattern`: `DEF-ABC-{NUM}` (or `DEF-ABC-NNN`) renders
+  `DEF-ABC-NNN` and `REC-ABC-NNN`, `DEF-{MODULE}-{NNN}` renders `DEF-{MODULE}-NNN`, and
+  `DEF-{NUM}` renders `DEF-NNN`. A missing pattern, or one that does not start with
+  `DEF-`, end with a number token and use plain or `{PLACEHOLDER}` segments, keeps the
+  generic `DEF-{PREFIX}-NNN`. Ownership normalization puts the rendered prefix back to
+  `{{DEFECT_PREFIX}}` (the generic one always, the project's own from its config), so a
+  file rendered with the project's prefix stays a recognised shipped version and later
+  upgrades do not back it up. A prefix typed by hand that the config does not produce is
+  still an edit and is backed up. The ownership manifest was regenerated.
+- **ADO scripts: read/write credential split.** Verified with mocks only; real Azure
+  DevOps verification pending. Following `references/credential-policy.md`, the shipped
+  scripts that write to ADO prefer `ADO_PROJECT_WRITE` / `ADO_PAT_WRITE` and fall back to
+  `ADO_PROJECT` / `ADO_PAT`; read-only recipes prefer `ADO_PROJECT_READ` / `ADO_PAT_READ`.
+  - `sync-ado-titles.ps1`: `-OrgUrl`, `-ProjectName` and `-Token` are no longer mandatory;
+    they default to `ADO_ORG` (a name or a URL) and the write variables. Explicit values
+    still win. `-WhatIf` needs no PAT.
+  - `create-testplan-from-mapping.ps1`: an explicit `-Session` is used as given; a loader
+    `$AdoSession` gets its `Project` / `Authorization` replaced by `ADO_PROJECT_WRITE` /
+    `ADO_PAT_WRITE` when those are set; with no session at all it builds one from
+    `ADO_ORG` and the write variables instead of failing.
+  - `ado-workitem-full-read-protocol.md` reads from `ADO_PROJECT_READ` with the read PAT,
+    falling back to `ADO_PROJECT` / `ADO_PAT`; `scripts-and-config.md` documents the four
+    variables.
+- **Encoding policy is per file type.** The formatting rules of
+  `qa-framework.instructions.md` and `qa-framework.rules.md` said UTF-8 without BOM for
+  everything. `.ps1` files now require UTF-8 WITH BOM, because Windows PowerShell 5.1
+  reads a BOM-less script with the ANSI codepage and corrupts every accented literal;
+  every other file stays without BOM. PowerShell request bodies must be sent as
+  `[Text.Encoding]::UTF8.GetBytes($json)`, never a raw string. The published `.ps1`
+  files gained the BOM (no other byte changed) and `test/bom-policy.test.js` guards
+  the policy over everything `npm pack` ships.
+- **Scaffold `playwright.config.ts` no longer needs credentials at load time.**
+  `QA_BASE_URL` from the environment wins; when it is missing the base URL comes from
+  `project.qaBaseUrl` in `qa/qa-framework.config.json`, and with neither the config
+  fails with a clear message. Requiring `QA_USER_EMAIL` and `QA_USER_PASSWORD` while
+  loading the config broke the parallel-lane model: a lane that is not logging in
+  should not need credentials. A missing credential now fails in `global-setup.ts`
+  when that lane logs in, naming the variable, never its value.
+
+### Fixed
+
+- **CLI suggests the command an unknown token meant.** `qa-framework --upgrade`,
+  `qa-framework upgade` or `qa-framework -validate` used to print only "Unknown command"
+  and the help. When the token, without its leading dashes, is a command or within 2
+  edits of one, the CLI now prints `Did you mean "upgrade"?` before the help. The exit
+  code stays 1 and nothing runs. A token that is not close to any command (`init`,
+  `upgrade`, `generate`, `validate`, `clock`) gets no suggestion.
+- **`build-ownership-manifest.js --check` on a Windows checkout.** With
+  `core.autocrlf=true` the manifest on disk has CRLF endings, and `--check` reported it
+  stale although the content was identical. The comparison now ignores line endings; a
+  real content change still fails. The hashes inside the manifest were already
+  line-ending agnostic (every content is normalized before hashing, as `upgrade` does
+  with a project's files). Repository tool only: not published.
+- **`04-test-data.md` template carries the "Upstream dependencies" table.** The spec
+  template now has the table the `qa-module-analysis` format describes (Upstream entity
+  (module), Validity condition, Consumed by, Rule), with the same guidance, so a spec
+  started from the template matches the skill. A test keeps the columns and the guidance
+  in sync.
+- **Sprint numbers are unpadded everywhere: `Sprint-{N}`.** The folder guide (installed
+  as `qa/QA-STRUCTURE-GUIDE.md`) prescribed a zero-padded `Sprint-{NNN}`, while `init`,
+  `upgrade`, the ADO scripts' examples and the sprint agents use the plain number
+  (`Sprint-12`). The guide, `plan-de-pruebas-template.md` and the test plan, sprint plan,
+  execution report and Playwright config templates now use `{N}`. No framework script
+  parses the sprint number, so folders already created with padding keep working. A test
+  fails if a padded sprint placeholder returns to a shipped skill, template, doc or the
+  README.
+
+- **ASCII-only CLI output.** `upgrade` and `validate` printed emoji (a check mark, a
+  warning sign, a cross) that became mojibake when Windows PowerShell 5.1 redirected the
+  output to a file. They now print `[ok]`, `[!]` and `[error]`. A test runs `init`,
+  `upgrade` and `validate` and fails on any non-ASCII output line, and another fails on
+  any `console` call in `scripts/` that carries a non-ASCII character. The emoji in the
+  heading of the generated `qa/AGENT-NEXT-STEPS.md` is file content, not console output,
+  and is unchanged.
+
+- **`upgrade` no longer overwrites edited sprint agents silently.** With
+  `sprintCycle.enabled`, every `.claude/agents/qa-*.md` was force-written, so edits to an
+  agent were lost. Each generated agent now ends with an ownership marker,
+  `<!-- qa-framework:generated sha256=<hex> -->`, holding the hash of the content above
+  it (BOM and CRLF agnostic); `init` writes it too. On `upgrade`: marker present and
+  matching, the file is overwritten; marker present but the content was edited, the file
+  is kept and a warning names the template to merge from; no marker (files generated by
+  earlier versions), the current file is first copied to
+  `.claude/qa-framework-backup/agents/<name>.<YYYYMMDD-HHMMSS>.md`, then regenerated, and
+  a warning names the backup. A file without marker that already equals the new render is
+  just stamped, without a backup. The backup folder is outside `.claude/agents/` because
+  Claude Code loads agents from that folder recursively and by frontmatter name, so a
+  copy inside it would load as a duplicate agent. A second `upgrade` changes zero bytes.
+
+- **`upgrade` progress lines match what was written.** Scaffold files that were already
+  byte-identical were announced as `[updated]` although nothing was written (the Results
+  section was right). A progress line is now printed only when the file changed:
+  `[created]` for a new file, `[updated]` for a changed one, nothing for an unchanged
+  one. An unchanged file is no longer rewritten either, so its timestamp stays as it was.
+
+- **`qa-framework --version` / `-v`.** The help listed both flags, but they fell
+  through to "Unknown command" and exited 1. They now print the package version and
+  exit 0.
+
+- **`mcpNamespace` accepts the bare MCP server name.** Since 1.13.0
+  `parallelLanes.lanes[].mcpNamespace` had to be the tool prefix `mcp__<name>__`, so a
+  1.12 config holding the server name as written in `.mcp.json` (for example
+  `"playwright-gmo-lane1"`) never got `qa-investigador` and made every `upgrade` exit 1.
+  Both forms are valid now: a server name (`[A-Za-z0-9_-]+`) is normalized to
+  `mcp__<name>__`, a prefix is kept as is, and anything else (spaces, an incomplete prefix
+  such as `"mcp__playwright"`) is still an error. Generation, `validate` and the docs
+  apply the same rule. The lane scripts keep reporting the configured value unchanged.
+
+- **ADO scripts: BOM-less output, intact spec files, helper auto-load.** Verified with
+  mocks only; real Azure DevOps verification pending.
+  - `inject-ado-ids.ps1` read spec files and mappings without an encoding (Windows
+    PowerShell 5.1 read them as ANSI and corrupted accents) and wrote them back WITH a
+    UTF-8 BOM. It now reads UTF-8 and writes a modified spec file as UTF-8 without BOM
+    (a BOM the file had is dropped), keeping its CRLF or LF line endings; unchanged files
+    are not rewritten. A mapping with a single entry no longer fails on 5.1.
+  - `md-to-tc-mapping.ps1` and `create-testplan-from-mapping.ps1` wrote their JSON with a
+    UTF-8 BOM on 5.1; both now write UTF-8 without BOM. `ado-ids.json` is always a JSON
+    array (a single created test case used to be written as a bare object, and none as
+    an empty file).
+  - `create-testplan-from-mapping.ps1` looked for `@keber/ado-powershell` relative to its
+    own folder, which resolves inside `node_modules/@keber/qa-framework/` and never finds
+    it. It now walks up from the current directory (the project root), then from its own
+    folder, to the nearest `node_modules/@keber/ado-powershell`, and stops with an error
+    that says how to install it when there is none.
+  - A static test now rejects any shipped `.ps1` that writes a file with
+    `Set-Content`/`Out-File -Encoding UTF8` or `[Text.Encoding]::UTF8`.
+- **ADO scripts: explicit session, UTF-8 request bodies, no truncated suite lists.**
+  Verified with mocks only; real Azure DevOps verification pending.
+  - `create-testplan-from-mapping.ps1` passes the session (`Org`, `Project`, `ApiV`,
+    `Headers`) explicitly to `New-AdoTestCase` and `Add-AdoTestCaseToSuite`. Their
+    defaults read `$script:AdoSession`, which they do not see in every call pattern, so
+    every Test Case failed with only a per-item warning. New optional `-Session`
+    parameter; without it a visible `$AdoSession` is used. With no usable session
+    (missing `Org`, `Project` or `Headers.Authorization`) the script now stops before
+    any ADO call with an error that names what is missing, instead of logging one
+    failure per Test Case and writing an empty `ado-ids.json`. A helper version without
+    the session parameters still runs, with a warning. The mapping is read as UTF-8.
+  - `sync-ado-titles.ps1` sends every request through one `Invoke-AdoRest` function that
+    encodes the body as UTF-8 bytes (Windows PowerShell 5.1 sent the raw string in the
+    system codepage), no longer uses the PowerShell 7-only `ConvertTo-Json -AsArray`
+    (the script failed on 5.1), reads spec files and the mapping as UTF-8 (accented
+    titles were corrupted on 5.1), and matches a `specFile` given with `/` on Windows.
+  - Suite listing: the shipped scripts never list suites (their only REST call is a
+    single-item PATCH). The README and the `qa-ado-integration` skill now prescribe
+    `suites/{parentSuiteId}?expand=children`, or following `x-ms-continuationtoken`,
+    because the flat suite list of a plan returns at most 200 suites and silently
+    truncates; they also warn that `Get-AdoTestSuites` in `@keber/ado-powershell` 1.5.0
+    uses that flat list. The usage examples in `references/scripts-and-config.md` now
+    show the scripts' real parameters.
+  - `test/ado-powershell.test.js`: static guards (BOM on every shipped `.ps1`, no raw
+    string REST body, no `-AsArray`, no flat suite listing without continuation) and
+    behaviour tests that run the scripts in PowerShell with every HTTP call and ADO
+    helper mocked; the behaviour tests skip when no PowerShell is installed.
+- **`upgrade` reported user-owned files as "already up to date".** A user-edited
+  `playwright.config.ts` next to pristine lane scripts was left untouched (correct) but
+  listed under "Skipped (already up to date)", telling the user there was nothing to do
+  while the file was missing this release's change. That category now means only "identical
+  (BOM/CRLF-normalised) to the current template". A user-owned file that differs - lane host
+  files, fixtures, integration scaffold, `.env.example` - is reported as a warning that says
+  it was left untouched, that this release's changes were NOT applied, and which template
+  under `node_modules/@keber/qa-framework/templates/` to merge from. Framework copies held
+  back by a blocked lane group are named in that group's warning instead of being called up
+  to date, and files that were never installed are no longer listed at all. Edited
+  `qa/memory/` seed files are listed under a new "Kept (your content, never overwritten)"
+  heading. Only the report changed: which files are written, and the pristine/user-owned
+  classification, are unchanged.
+- **Published files violated rule 11.** `test/rule-11.test.js` now runs the forbidden-character
+  check over every file in the real `npm pack` list, so a template, skill or doc can no
+  longer ship with an em-dash again (1.10.0 shipped `qa-framework.instructions.md` with
+  em-dashes). The only published file still in violation was `CHANGELOG.md` (90
+  occurrences in pre-1.12 entries: em-dashes, one en-dash, arrows), now ASCII.
+- **Installed rules always show the installed package version.** `init` and `upgrade`
+  stamped `v{{VERSION}}` in `.github/instructions/qa-framework.instructions.md` and
+  `.claude/rules/qa-framework.md` (and `v{VERSION}` in `qa/README.md`) from the
+  consumer's `frameworkVersion`, a copy written once at scaffold time that nothing
+  updates. After `npm update` plus `upgrade`, both files kept the original version. They
+  now take the version from the package's own `package.json`. The consumer config is
+  still never rewritten.
+- **`lane-lock.js` `heartbeat` and `release` can check the holder.** After a sweep and a
+  re-acquisition by someone else, a late `heartbeat` from the previous owner kept the new
+  holder's lane alive and a late `release` freed it under them. Both now accept an
+  optional `request_id` (`heartbeat <lane> [request_id]`, `release <lane> [request_id]`):
+  on a mismatch they exit 1 and leave the state untouched. Without it they work as
+  before and print a warning on stderr (exit code unchanged), so existing callers do not
+  break. `force-release` is unchanged. The Claude Code dispatcher protocol now passes the
+  `request_id` to both verbs.
+- **`upgrade` refreshes the framework's own lane scripts again.** Two defects made every
+  lane script installed by v1.12.0 to v1.13.2 undeliverable as soon as a template
+  changed:
+  - `SHIPPED_SCAFFOLD_HASHES` stopped at v1.11.3. All twelve entries lacked their
+    v1.12.0 hash (the three lane scripts had an empty list), and
+    `automation-scaffold/playwright.config.ts` also lacked v1.0.1 to v1.6.1. Pristine
+    copies were classified as user code. The table now holds every released hash, and
+    a test fails until the current template's hash is appended, so it cannot go stale
+    again.
+  - The lane scripts were refreshed only together with `playwright.config.ts` and
+    `global-setup.ts`, which almost every project edits. That all-or-nothing rule now
+    applies to the installation only (v1.11 -> v1.12). Once the three scripts exist,
+    they are refreshed together whenever all three are pristine, and a user-owned
+    config or global-setup is kept. A second test pins that no released script export
+    is ever removed, since those host files `require()` the scripts.
+  Hand-written or edited lane scripts are still never touched and are now reported as
+  "Lane scripts NOT refreshed - user-owned".
+
+- **`upgrade` moves a path only with positive evidence that it is a framework leftover.**
+  The field report against v1.12.0 (`lib/` and `node_modules/` moved into `e2e/tests/`,
+  flat plans moved to `sprints/legacy/`) no longer reproduces since 1.13.2, and is now
+  pinned by regression tests built from real consumer layouts. The same guessing pattern
+  survived in three other places and is closed here:
+  - `e2e/{folder}/` holding `*.spec.*` files was moved into `tests/` even in projects
+    already on `testDir: './tests'` (e.g. `temp/`, `archive/` kept outside the suite on
+    purpose). It is now moved only while `playwright.config.ts` still has the v1.5.x
+    `testDir: '.'`; otherwise it stays and is reported.
+  - `07-automation/{playwright.config.ts,global-setup.ts,package.json,.env.example,package-lock.json}`
+    and `07-automation/fixtures/` were moved into `e2e/` whenever the target was missing,
+    which also caught a user's workspace `package.json` or shared `fixtures/`. They now
+    move only when `07-automation/playwright.config.ts` (the v1.5.x location) exists.
+  - `02-test-plans/automated/` and `02-test-plans/manual/` were moved to
+    `sprints/legacy-*/` by name alone. They now move only when they hold at least one
+    pre-v1.7.0 plan (`*-test-plan.md` or the `**Plan ID**: TP-` header).
+  Anything left in place is listed under Warnings so the user can decide.
+
+---
+
 ## [1.13.2] - 2026-11-06
 
 ### Fixed
@@ -386,53 +962,53 @@ No package content changed. Nothing reached consuming projects.
 
 ### Added
 
-- **`templates/automation-scaffold/fixtures/base.ts`** — new fixture with TTL-aware session
+- **`templates/automation-scaffold/fixtures/base.ts`** - new fixture with TTL-aware session
   refresh. Replaces the plain `@playwright/test` import in long-running suites where the
   server-side session may expire before the suite finishes.
-- **`templates/automation-scaffold/global-setup.ts`** — hardened login flow:
+- **`templates/automation-scaffold/global-setup.ts`** - hardened login flow:
   - `resolveVar()` with source logging (`param` / `env:KEY` / `default`)
   - Login retry loop (up to 3 attempts) with crash-page detection and recovery
-  - `resolveAuthUsers()` — derives which users to authenticate from `QA_AUTH_USER` env var
+  - `resolveAuthUsers()` - derives which users to authenticate from `QA_AUTH_USER` env var
     or from configured `storageState` paths in `playwright.config.ts`
-  - `dismissOnboardingFlow()` — configurable via `QA_DISMISS_ONBOARDING_LABELS`
+  - `dismissOnboardingFlow()` - configurable via `QA_DISMISS_ONBOARDING_LABELS`
     (comma-separated button labels); no-op by default
   - Support for a second test user (`.auth/user-2.json`) via `QA_USER2_EMAIL` /
     `QA_USER2_PASSWORD`
-- **`templates/automation-scaffold/playwright.config.ts`** — exports `SESSION_TTL_MS`
+- **`templates/automation-scaffold/playwright.config.ts`** - exports `SESSION_TTL_MS`
   (default 2 h, overridable via `QA_SESSION_TTL_MS`); commented-out parallel 2-user variant
   (`chromium-user1` / `chromium-user2`).
-- **`templates/automation-scaffold/.env.example`** — new variables: `QA_SESSION_TTL_MS`,
+- **`templates/automation-scaffold/.env.example`** - new variables: `QA_SESSION_TTL_MS`,
   `QA_AUTH_USER`, `QA_USER2_EMAIL`, `QA_USER2_PASSWORD`, `QA_DISMISS_ONBOARDING_LABELS`,
   `PLAYWRIGHT_SERVICE_URL`.
-- **`templates/integration-scaffold/`** — new scaffold for API testing with Playwright
+- **`templates/integration-scaffold/`** - new scaffold for API testing with Playwright
   `APIRequestContext`. Includes `package.json`, `playwright.config.ts`, `global-setup.ts`
   (token-based or browser-login auth), `tests/example.spec.ts`, `README.md`, `.env.example`.
   Deployed to `qa/07-automation/integration/` on `init` and `upgrade`.
-- **`templates/memory/`** — three semi-guided operational memory templates:
+- **`templates/memory/`** - three semi-guided operational memory templates:
   `ci-pipeline-findings.md`, `e2e-stabilization-patterns.md`, `data-volatility-strategies.md`.
   Seeded into `qa/memory/` on `init` and `upgrade`.
-- **`qa/06-defects/disputed/`** — third defect state for cases where QA has evidence but the
+- **`qa/06-defects/disputed/`** - third defect state for cases where QA has evidence but the
   business or dev team disputes the expected behavior. Created on `init` and `upgrade`.
-- **`integrations/ado-powershell/pipelines/azure-pipeline-qa.yml`** — operational hardening:
+- **`integrations/ado-powershell/pipelines/azure-pipeline-qa.yml`** - operational hardening:
   - `suiteFilter` pipeline parameter (default `all`); auto-overridden to `all` on scheduled runs
   - Bash array (`GREP_ARGS`) for safe grep pattern expansion with bracket characters
   - `PublishTestResults@2` scoped to exact XML path instead of `**/*.xml`
   - `publishRunAttachments: false` on both E2E and API stages
   - Artifact names suffixed with `$(System.JobAttempt)` to prevent collision on retries
   - `QA_AUTH_USER` documented as commented example for the 2-job parallel model
-- **`integrations/playwright/README.md`** — new section: Visual AI helper optional pattern.
-- **`templates/qa-readme.md`** — new fields: `ADO Project`, `Last Run` summary table,
+- **`integrations/playwright/README.md`** - new section: Visual AI helper optional pattern.
+- **`templates/qa-readme.md`** - new fields: `ADO Project`, `Last Run` summary table,
   `Flaky Tests` inline annotation convention.
 
 ### Changed
 
-- **`scripts/init.js`** — `fixtures/base.ts` added to e2e scaffold copy list; integration
+- **`scripts/init.js`** - `fixtures/base.ts` added to e2e scaffold copy list; integration
   scaffold replaces the `integration/README.md` placeholder; memory template files seeded
   from `templates/memory/` via `fs.readFileSync`.
-- **`scripts/upgrade.js`** — integration scaffold, `disputed/` defect folder, and memory
+- **`scripts/upgrade.js`** - integration scaffold, `disputed/` defect folder, and memory
   templates are all seeded idempotently on upgrade for existing projects.
-- **`docs/folder-structure-guide.md`** — `06-defects/` updated to document `disputed/`.
-- **`templates/defect-report.md`** — `Status` field extended with `Disputed` value.
+- **`docs/folder-structure-guide.md`** - `06-defects/` updated to document `disputed/`.
+- **`templates/defect-report.md`** - `Status` field extended with `Disputed` value.
 - **`qa/memory/INDEX.md`** template updated to pre-populate rows for the three new memory
   template files.
 
@@ -442,19 +1018,19 @@ No package content changed. Nothing reached consuming projects.
 
 ### Added
 
-- **`integrations/ado-powershell/pipelines/azure-pipeline-qa.yml`** — pipeline template
+- **`integrations/ado-powershell/pipelines/azure-pipeline-qa.yml`** - pipeline template
   significantly expanded:
-  - New **Stage 3: API Integration Tests** — separate stage for `qa/07-automation/integration`,
+  - New **Stage 3: API Integration Tests** - separate stage for `qa/07-automation/integration`,
     with its own `PublishTestResults` and `PublishPipelineArtifact` tasks.
   - **Cross-project repository checkout** via `resources.repositories` block; each stage
     now performs an explicit `checkout: source`.
-  - **Smoke test step** in the E2E stage — validates `QA_BASE_URL` is reachable via `curl`
+  - **Smoke test step** in the E2E stage - validates `QA_BASE_URL` is reachable via `curl`
     before running the suite.
   - **Commented placeholder** for `AzureCLI@2` login task (Playwright Workspaces / Entra ID)
     in both E2E and API stages, with `PLAYWRIGHT_SERVICE_URL` env var placeholder.
   - Optional nightly schedule block (commented out).
   - `PublishPipelineArtifact` tasks for HTML report and trace artifacts in both stages.
-- **`integrations/playwright-azure-reporter/README.md`** — fully rewritten:
+- **`integrations/playwright-azure-reporter/README.md`** - fully rewritten:
   - Variables split into local (PAT) vs CI/CD (`SYSTEM_ACCESSTOKEN`) sections.
   - Config snippet updated to use `ADO_ORG`, `ADO_PROJECT`, `orgUrl` constructed from
     `ADO_ORG`, and `SYSTEM_ACCESSTOKEN ?? AZURE_TOKEN` token fallback.
@@ -464,18 +1040,18 @@ No package content changed. Nothing reached consuming projects.
 
 ### Changed
 
-- **`azure-pipeline-qa.yml`** — variable names aligned with current conventions:
+- **`azure-pipeline-qa.yml`** - variable names aligned with current conventions:
   `AZURE_TOKEN` / `ADO_ORG_URL` / `ADO_PROJECT_NAME` replaced by `ADO_ORG` / `ADO_PROJECT`;
   `ADO_PLAN_ID` split into `ADO_E2E_PLAN_ID` / `ADO_API_PLAN_ID`; `SYSTEM_ACCESSTOKEN`
   replaces PAT for ADO reporter authentication.
-- **`azure-pipeline-qa.yml`** — E2E job `timeoutInMinutes` increased from 60 to 90.
-- **`azure-pipeline-qa.yml`** — trigger reduced to `main` only (removed `qa` and
+- **`azure-pipeline-qa.yml`** - E2E job `timeoutInMinutes` increased from 60 to 90.
+- **`azure-pipeline-qa.yml`** - trigger reduced to `main` only (removed `qa` and
   `release/*` branches); trigger rationale documented in comments.
-- **`azure-pipeline-qa.yml`** — E2E test run consolidated from two `@grep`-tag steps
+- **`azure-pipeline-qa.yml`** - E2E test run consolidated from two `@grep`-tag steps
   (P0 + P1/P2) into a single `--grep-invert "_inspect|_diag"` run with `continueOnError: true`.
-- **`azure-pipeline-qa.yml`** — cache target changed from `~/.cache/ms-playwright` to
+- **`azure-pipeline-qa.yml`** - cache target changed from `~/.cache/ms-playwright` to
   `node_modules` per workspace; `cacheHitVar` added to both cache tasks.
-- **`azure-pipeline-qa.yml`** — `pool` block moved above `variables` for readability;
+- **`azure-pipeline-qa.yml`** - `pool` block moved above `variables` for readability;
   `ADO_SYNC_DISABLED` variable removed.
 
 ---
@@ -484,7 +1060,7 @@ No package content changed. Nothing reached consuming projects.
 
 ### Added
 
-- **`integrations/ado-powershell/scripts/md-to-tc-mapping.ps1`** — new script that parses a
+- **`integrations/ado-powershell/scripts/md-to-tc-mapping.ps1`** - new script that parses a
   Plan-de-Pruebas markdown file and generates `tc-mapping.json`. Reads the Tabla de Pruebas
   table, detects columns dynamically, skips Bloqueado rows (PENDING-CODE), splits steps by
   `<br>`, and strips leading numbering. Supports a `-TableSection` parameter for plans with
@@ -493,14 +1069,14 @@ No package content changed. Nothing reached consuming projects.
 
 ### Fixed
 
-- **`create-testplan-from-mapping.ps1`** — removed Unicode characters that caused
+- **`create-testplan-from-mapping.ps1`** - removed Unicode characters that caused
   `MissingArrayIndexExpression` parser errors in PowerShell 5.1.
-- **`create-testplan-from-mapping.ps1`** — added auto-load of `ado-powershell` skill when
+- **`create-testplan-from-mapping.ps1`** - added auto-load of `ado-powershell` skill when
   `New-AdoTestCase` is not yet in scope; script no longer requires manual dot-sourcing before
   invocation.
-- **`create-testplan-from-mapping.ps1`** — added fallback to `$mapping.items` when
+- **`create-testplan-from-mapping.ps1`** - added fallback to `$mapping.items` when
   `$mapping.testCases` is absent, for compatibility with mappings generated by older sessions.
-- **`inject-ado-ids.ps1`** — fixed broken regex (`\Q...\E` is not valid PowerShell); replaced
+- **`inject-ado-ids.ps1`** - fixed broken regex (`\Q...\E` is not valid PowerShell); replaced
   with `[regex]::Escape()`. Added `-AdonIdsDir` parameter to process all `ado-ids-*.json`
   files in a directory in one pass. Added `-DryRun` switch. Fixed UTF-8 encoding on write.
 
@@ -510,29 +1086,29 @@ No package content changed. Nothing reached consuming projects.
 
 ### Changed
 
-- **`create-testplan-from-mapping.ps1` refactored** — removed all ADO-specific logic (auth headers,
+- **`create-testplan-from-mapping.ps1` refactored** - removed all ADO-specific logic (auth headers,
   `Invoke-RestMethod` calls, XML step construction). The script now delegates to `New-AdoTestCase`
   and `Add-AdoTestCaseToSuite` from `@keber/ado-powershell`, keeping `qa-framework` free of
   ADO implementation details. Requires `@keber/ado-powershell` ≥ 1.3.0.
-- **Script parameters simplified** — `-OrgUrl`, `-ProjectName`, and `-Token` removed from
+- **Script parameters simplified** - `-OrgUrl`, `-ProjectName`, and `-Token` removed from
   `create-testplan-from-mapping.ps1`. Caller is responsible for loading the ADO session via
   `. .github/skills/ado-powershell/load.ps1` before invoking the script.
-- **`tc-mapping.json` schema extended** — added optional `steps` (string array) and
+- **`tc-mapping.json` schema extended** - added optional `steps` (string array) and
   `expectedResult` (string) fields per test case. When present, steps are sent to ADO as
   `Microsoft.VSTS.TCM.Steps`; all steps except the last are `ActionStep`, the last is
   `ValidateStep` with `expectedResult`.
-- **`qa-ado-integration` SKILL.md updated** — Step 3 now specifies exactly how to parse the
+- **`qa-ado-integration` SKILL.md updated** - Step 3 now specifies exactly how to parse the
   Tabla de Pruebas columns (`Steps` split on `<br>`, strip numbering prefix) to produce
   `tc-mapping.json` with steps.
 
 ### Added
 
-- **Guard in `create-testplan-from-mapping.ps1`** — fails fast with a clear message if
+- **Guard in `create-testplan-from-mapping.ps1`** - fails fast with a clear message if
   `New-AdoTestCase` is not available (ADO session not loaded).
 
 ### Requires
 
-- `@keber/ado-powershell` ≥ **1.3.0** — adds `$ExpectedResult` parameter to `New-AdoTestCase`
+- `@keber/ado-powershell` ≥ **1.3.0** - adds `$ExpectedResult` parameter to `New-AdoTestCase`
   and `ValidateStep` support in the generated TCM steps XML.
 
 ---
@@ -541,36 +1117,36 @@ No package content changed. Nothing reached consuming projects.
 
 ### Changed
 
-- **Pipeline Stage 3 now produces "Plan de Pruebas"** — a single document per sprint+module
+- **Pipeline Stage 3 now produces "Plan de Pruebas"** - a single document per sprint+module
   that combines test plan context (scope, strategy, preconditions, test data) with a full TC
   table including numbered steps and expected results. Replaces the previous split between a
   high-level plan and separate TC-{ID}.md files for most workflows.
-- **Stage 4 (`qa-test-cases`) role redefined** — from "generate TC-{ID}.md files" to
+- **Stage 4 (`qa-test-cases`) role redefined** - from "generate TC-{ID}.md files" to
   "expand steps in Plan de Pruebas table when Stage 3 produced summary-level steps". Standalone
   `TC-{ID}.md` files are now optional and used only for complex/reusable TCs.
-- **ADO integration prerequisite updated** — `qa-ado-integration` now reads from
+- **ADO integration prerequisite updated** - `qa-ado-integration` now reads from
   `Plan-de-Pruebas-{proyecto}-Sprint-{N}-{modulo}.md` (Tabla de Pruebas) instead of
-  `qa/03-test-cases/automated/`. Each module file → one ADO Test Suite; each table row → one
+  `qa/03-test-cases/automated/`. Each module file -> one ADO Test Suite; each table row -> one
   ADO Test Case with steps.
-- **`02-test-plans/` restructured** — from flat `automated/` and `manual/` subdirectories to
+- **`02-test-plans/` restructured** - from flat `automated/` and `manual/` subdirectories to
   `sprints/Sprint-{N}/` per-sprint structure. Both tracks share the same Plan de Pruebas document.
 
 ### Added
 
-- **`templates/test-plan-sprint.md`** — new primary Plan de Pruebas template. Includes header,
+- **`templates/test-plan-sprint.md`** - new primary Plan de Pruebas template. Includes header,
   12 sections, and Tabla de Pruebas with column guide. Uses `{{PLACEHOLDERS}}` throughout.
-- **`skills/qa-test-plan/references/plan-de-pruebas-template.md`** — full template with example
+- **`skills/qa-test-plan/references/plan-de-pruebas-template.md`** - full template with example
   table rows, steps writing conventions, priority decision tree, and automation feasibility rules.
   Replaces `references/priority-and-feasibility.md` (old file kept for reference, now legacy).
-- **`upgrade` Section 6** — non-destructive migration of old `02-test-plans/` structure:
-  moves `automated/` → `sprints/legacy-automated/`, `manual/` → `sprints/legacy-manual/`, and
-  flat `.md` plan files → `sprints/legacy/`. Creates `03-test-cases/README.md` if missing.
+- **`upgrade` Section 6** - non-destructive migration of old `02-test-plans/` structure:
+  moves `automated/` -> `sprints/legacy-automated/`, `manual/` -> `sprints/legacy-manual/`, and
+  flat `.md` plan files -> `sprints/legacy/`. Creates `03-test-cases/README.md` if missing.
 
 ### Deprecated
 
-- **`templates/test-plan.md`** — use `templates/test-plan-sprint.md` instead.
+- **`templates/test-plan.md`** - use `templates/test-plan-sprint.md` instead.
   Old file kept for reference; contains deprecation notice at top.
-- **`02-test-plans/automated/` and `02-test-plans/manual/` subdirectory convention** —
+- **`02-test-plans/automated/` and `02-test-plans/manual/` subdirectory convention** -
   replaced by `02-test-plans/sprints/Sprint-{N}/` per-sprint structure.
 
 ### Migration
@@ -586,7 +1162,7 @@ migration non-destructively: existing plan files are moved, not deleted.
 
 - **`init` no longer overwrites `qa/AGENT-NEXT-STEPS.md`** on already-initialized projects.
   The file was written with a bare `fs.writeFileSync` (no existence check), causing active sprint
-  checklists to be silently replaced. Changed to `writeIfMissing` — consistent with all other
+  checklists to be silently replaced. Changed to `writeIfMissing` - consistent with all other
   project-owned files.
 
 ---
@@ -595,11 +1171,11 @@ migration non-destructively: existing plan files are moved, not deleted.
 
 ### Fixed
 
-- **Agent instructions template extracted** — `templates/qa-framework.instructions.md` is now
+- **Agent instructions template extracted** - `templates/qa-framework.instructions.md` is now
   the single source of truth for QA agent rules. Both `init` and `upgrade` read and interpolate
   this file instead of maintaining separate hardcoded strings, eliminating the rule divergence
   that caused `upgrade` to deploy only 7 rules instead of 11.
-- `upgrade.js` — removed `buildCopilotInstructions()` function (dead code after template extraction).
+- `upgrade.js` - removed `buildCopilotInstructions()` function (dead code after template extraction).
 
 ---
 
@@ -607,7 +1183,7 @@ migration non-destructively: existing plan files are moved, not deleted.
 
 ### Changed
 
-- **Agent instructions moved to `.github/instructions/qa-framework.instructions.md`** — the
+- **Agent instructions moved to `.github/instructions/qa-framework.instructions.md`** - the
   framework no longer writes to `.github/copilot-instructions.md`. The new file is a VS Code
   `*.instructions.md` file with `applyTo: '**'` frontmatter, which Copilot loads automatically.
   This eliminates the conflict between framework-owned rules and project-owned custom instructions:
@@ -615,16 +1191,16 @@ migration non-destructively: existing plan files are moved, not deleted.
 
 ### Added
 
-- **`upgrade` step 2b — automatic migration of old `copilot-instructions.md`**:
-  - If the file contains only QA Framework content (any previous version) → the file is deleted.
-  - If the file contains custom instructions and a QA Framework section → the QA section is stripped and the custom content is preserved.
-  - If the file contains no QA Framework content → the file is left untouched.
+- **`upgrade` step 2b - automatic migration of old `copilot-instructions.md`**:
+  - If the file contains only QA Framework content (any previous version) -> the file is deleted.
+  - If the file contains custom instructions and a QA Framework section -> the QA section is stripped and the custom content is preserved.
+  - If the file contains no QA Framework content -> the file is left untouched.
   The detection marker is the heading `# QA Framework Instructions`, consistent across all versions.
 
 ### Migration
 
 Run `npx qa-framework upgrade`. No manual steps required.
-See `MIGRATION-NOTES.md` — section "Upgrading from a version that used `.github/copilot-instructions.md`".
+See `MIGRATION-NOTES.md` - section "Upgrading from a version that used `.github/copilot-instructions.md`".
 
 ---
 
@@ -632,25 +1208,25 @@ See `MIGRATION-NOTES.md` — section "Upgrading from a version that used `.githu
 
 ### Added
 
-- **`tests/helpers/debug/`** — diagnostic scripts directory created by `init` and `upgrade` inside
+- **`tests/helpers/debug/`** - diagnostic scripts directory created by `init` and `upgrade` inside
   `07-automation/e2e/tests/`. Scripts here are excluded from test runs via `testIgnore`.
-- **`tests/seeds/`** — data seeding specs directory created by `init` and `upgrade` inside
+- **`tests/seeds/`** - data seeding specs directory created by `init` and `upgrade` inside
   `07-automation/e2e/tests/`. Excluded from test runs via `testIgnore`.
-- **`testIgnore`** in `playwright.config.ts` template — excludes `**/helpers/debug/**` and
+- **`testIgnore`** in `playwright.config.ts` template - excludes `**/helpers/debug/**` and
   `**/seeds/**` from Playwright test discovery.
-- **`upgrade` step 5e** — patches existing `playwright.config.ts` in `e2e/`: replaces
+- **`upgrade` step 5e** - patches existing `playwright.config.ts` in `e2e/`: replaces
   `testDir: '.'` with `'./tests'`, injects `testIgnore` if missing, creates `helpers/debug/`
   and `seeds/` if absent.
 - **Dual-Track Pipeline** section in `docs/folder-structure-guide.md` and `qa/QA-STRUCTURE-GUIDE.md`
-  — documents the automation track and manual track as parallel paths sharing `01-specifications/`
+  - documents the automation track and manual track as parallel paths sharing `01-specifications/`
   as source of truth. Includes entry point table (3 scenarios) and track selection guidance.
   Clarifies that `03-test-cases/` is the manual track artifact and `04-test-data/` is optional.
 
 ### Fixed
 
-- `qa/QA-STRUCTURE-GUIDE.md` — removed stale reference to deleted `docs/generalization-decisions.md`
+- `qa/QA-STRUCTURE-GUIDE.md` - removed stale reference to deleted `docs/generalization-decisions.md`
   from the `06-defects/` section.
-- `README.md` — pipeline table updated with Track column; `03-test-cases/` and `04-test-data/`
+- `README.md` - pipeline table updated with Track column; `03-test-cases/` and `04-test-data/`
   annotated as manual-track / optional in the directory tree.
 
 ---
@@ -669,37 +1245,37 @@ See `MIGRATION-NOTES.md` — section "Upgrading from a version that used `.githu
 
 ### Removed
 
-- `agent-instructions/` directory (legacy monolithic per-task instruction files) — superseded by `skills/`
+- `agent-instructions/` directory (legacy monolithic per-task instruction files) - superseded by `skills/`
   architecture since v1.5.0. All behavior is now in `skills/*/SKILL.md` + `references/`.
-- `docs/comparison-matrix.md` — superseded by `docs/skills-architecture.md`.
-- `docs/generalization-decisions.md` — internal design notes; no longer relevant.
+- `docs/comparison-matrix.md` - superseded by `docs/skills-architecture.md`.
+- `docs/generalization-decisions.md` - internal design notes; no longer relevant.
 
 ### Documentation
 
-- `docs/architecture.md` — updated for v1.6.0: correct 07-automation/e2e/ tree, removed blazor-radzen
+- `docs/architecture.md` - updated for v1.6.0: correct 07-automation/e2e/ tree, removed blazor-radzen
   stub, added `.github/skills/` and `memory/` to target project box.
-- `docs/installation.md` — rewritten: correct `npm install` command, no interactive prompts, correct
+- `docs/installation.md` - rewritten: correct `npm install` command, no interactive prompts, correct
   directory tree with e2e/integration/load, added `upgrade` command section.
-- `docs/usage-with-agent.md` — rewritten: all `00-guides/` references replaced with `.github/skills/`,
+- `docs/usage-with-agent.md` - rewritten: all `00-guides/` references replaced with `.github/skills/`,
   session workflows updated to reflect skills model, DO/DON'T list corrected (e2e/ is now correct run location).
-- `README.md` — version bumped, `agent-instructions/` entry removed from package tree.
+- `README.md` - version bumped, `agent-instructions/` entry removed from package tree.
 
 ### Added
 
-- `07-automation/integration/` — placeholder for API/integration tests (k6, JMeter, Azure Load Testing);
+- `07-automation/integration/` - placeholder for API/integration tests (k6, JMeter, Azure Load Testing);
   created on `init` and `upgrade`.
-- `07-automation/load/` — placeholder for load and performance tests; created on `init` and `upgrade`.
-- **`scripts/upgrade.js` migration section 5** — detects old v1.5.x structure and relocates all
+- `07-automation/load/` - placeholder for load and performance tests; created on `init` and `upgrade`.
+- **`scripts/upgrade.js` migration section 5** - detects old v1.5.x structure and relocates all
   affected files non-destructively (moves only when destination does not exist; warns on conflict).
-- **Stage 5b - Test Stabilization** (`skills/qa-test-stabilization/`) — skill for exhaustively
+- **Stage 5b - Test Stabilization** (`skills/qa-test-stabilization/`) - skill for exhaustively
   reviewing and stabilizing generated Playwright tests before ADO integration. Covers baseline
   collection, failure classification (9 categories), false-positive validation, confidence scoring
   (>=90% exit threshold), `STABILIZATION-REPORT.md` schema, and upstream artifact update rules.
 
 ### Planned
 
-- `qa-framework generate spec <module-name>` — scaffold a full spec set from CLI
-- `qa-framework validate` — check `qa/` structure for compliance with conventions
+- `qa-framework generate spec <module-name>` - scaffold a full spec set from CLI
+- `qa-framework validate` - check `qa/` structure for compliance with conventions
 - Integration: `jest` support alongside Playwright
 - Integration: GitHub Actions pipeline template (alongside existing Azure Pipelines template)
 
@@ -709,14 +1285,14 @@ See `MIGRATION-NOTES.md` — section "Upgrading from a version that used `.githu
 
 ### Added
 
-- **Framework scaffold** — initial `qa/` directory tree with 9 numbered folders (00–08)
-- **6-file submodule template set** — `00-inventory` through `05-test-scenarios`
-- **Agent instructions** — 7 purpose-specific Markdown instruction files for IDE agents
-- **Standards** — naming conventions, bug report template, test case template, test data guidelines
-- **Automation scaffold** — generalized Playwright `playwright.config.ts`, `global-setup.ts`, `.env.example`, `fixtures/auth.ts`
-- **Optional integrations** — stubs and READMEs for Playwright, `playwright-azure-reporter`, and ADO PowerShell
-- **CLI entry point** — `qa-framework init`, `generate`, `validate` commands
-- **Documentation** — architecture, comparison matrix, generalization decisions, installation guide, usage-with-agent guide, spec-driven philosophy, folder structure guide
-- **Migration notes** — `MIGRATION-NOTES.md` for projects moving from embedded to package-based framework
+- **Framework scaffold** - initial `qa/` directory tree with 9 numbered folders (00-08)
+- **6-file submodule template set** - `00-inventory` through `05-test-scenarios`
+- **Agent instructions** - 7 purpose-specific Markdown instruction files for IDE agents
+- **Standards** - naming conventions, bug report template, test case template, test data guidelines
+- **Automation scaffold** - generalized Playwright `playwright.config.ts`, `global-setup.ts`, `.env.example`, `fixtures/auth.ts`
+- **Optional integrations** - stubs and READMEs for Playwright, `playwright-azure-reporter`, and ADO PowerShell
+- **CLI entry point** - `qa-framework init`, `generate`, `validate` commands
+- **Documentation** - architecture, comparison matrix, generalization decisions, installation guide, usage-with-agent guide, spec-driven philosophy, folder structure guide
+- **Migration notes** - `MIGRATION-NOTES.md` for projects moving from embedded to package-based framework
 
 ---

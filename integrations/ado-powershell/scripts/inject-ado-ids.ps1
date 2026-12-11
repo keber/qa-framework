@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Prepends Azure DevOps Work Item IDs to Playwright spec file test titles.
 
@@ -35,6 +35,9 @@
 .NOTES
     Does NOT require a network connection or ADO token.
     Commit the modified spec files after running.
+    Spec files and mappings are read as UTF-8. A modified spec file is written back
+    as UTF-8 WITHOUT a BOM (a BOM it had is dropped) and keeps its original line
+    endings; a file that needs no change is never rewritten.
 #>
 [CmdletBinding()]
 param(
@@ -53,13 +56,24 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Collect input files based on mode
-$adoIdFiles = if ($PSCmdlet.ParameterSetName -eq 'SingleFile') {
-    if (-not (Test-Path $MappingFile)) { Write-Error "Not found: $MappingFile"; exit 1 }
-    @(Get-Item $MappingFile)
-} else {
-    @(Get-ChildItem -Path $AdonIdsDir -Filter 'ado-ids-*.json')
+# UTF-8 without BOM: users' .ts files must never gain a BOM (Encoding.UTF8 writes one).
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+# Reads a text file as UTF-8 and drops a leading BOM. On PowerShell 7 (.NET), ReadAllText
+# with an explicit encoding can return the BOM as U+FEFF, which would then be written back.
+function Read-Utf8Text([string]$Path) {
+    $text = [System.IO.File]::ReadAllText($Path, (New-Object System.Text.UTF8Encoding($false)))
+    if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+    return $text
 }
+
+# Collect input files based on mode
+$adoIdFiles = @(if ($PSCmdlet.ParameterSetName -eq 'SingleFile') {
+    if (-not (Test-Path -LiteralPath $MappingFile)) { throw "Not found: $MappingFile" }
+    Get-Item -LiteralPath $MappingFile
+} else {
+    Get-ChildItem -Path $AdonIdsDir -Filter 'ado-ids-*.json'
+})
 
 Write-Host "[inject-ado-ids] Processing $($adoIdFiles.Count) mapping file(s)"
 
@@ -67,8 +81,8 @@ $totalUpdated = 0
 $totalSkipped = 0
 
 foreach ($f in $adoIdFiles) {
-    $entries = Get-Content $f.FullName -Raw | ConvertFrom-Json
-    if ($entries -isnot [array]) { $entries = @($entries) }
+    # Piping enumerates the array (Windows PowerShell 5.1 emits it as one object).
+    $entries = @(((Read-Utf8Text $f.FullName) | ConvertFrom-Json) | ForEach-Object { $_ })
     Write-Host "  $($f.Name) ($($entries.Count) entries)"
 
     foreach ($entry in $entries) {
@@ -76,12 +90,15 @@ foreach ($f in $adoIdFiles) {
         $wiId     = $entry.adoWiId
         $specHint = $entry.specFile
 
-        $specHintNorm = $specHint -replace '/', '\'
-        $specFiles = Get-ChildItem -Path $SpecDir -Recurse -Filter '*.spec.ts' |
-                     Where-Object { $_.FullName -like "*$specHintNorm*" }
+        # Compare with forward slashes on both sides: specFile may be written with either
+        # separator, and FullName uses '\' on Windows but '/' on Linux and macOS.
+        $specHintNorm = $specHint -replace '\\', '/'
+        $specFiles = @(Get-ChildItem -Path $SpecDir -Recurse -Filter '*.spec.ts' |
+                     Where-Object { ($_.FullName -replace '\\', '/') -like "*$specHintNorm*" })
 
         foreach ($sf in $specFiles) {
-            $content  = Get-Content $sf.FullName -Raw
+            # Read-Utf8Text drops a BOM when present and keeps CRLF/LF as they are.
+            $content  = Read-Utf8Text $sf.FullName
             $wiPrefix = "[$wiId]"
 
             # Idempotent: skip if this wiId is already associated with this localId
@@ -98,7 +115,7 @@ foreach ($f in $adoIdFiles) {
 
             if ($newContent -ne $content) {
                 if (-not $DryRun) {
-                    [System.IO.File]::WriteAllText($sf.FullName, $newContent, [System.Text.Encoding]::UTF8)
+                    [System.IO.File]::WriteAllText($sf.FullName, $newContent, $utf8NoBom)
                 }
                 Write-Host "    [UPDATED] $($sf.Name) -- injected $wiPrefix for $localId$(if($DryRun){' (dry run)'})"
                 $totalUpdated++

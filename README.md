@@ -1,7 +1,7 @@
 # qa-framework
 
 > Reusable, installable, agent-oriented QA framework for spec-driven automated testing.
-> Current version: **v1.13.2**
+> Current version: **v1.14.0**
 
 ---
 
@@ -61,9 +61,12 @@ npm install @keber/qa-framework
 1. Create the `qa/` directory tree in your project root
 2. Copy all base templates into place
 3. Create `qa/qa-framework.config.json` for project-specific settings
-4. Generate `.github/instructions/qa-framework.instructions.md` with QA agent behavior rules (11 rules + ADO detection)
+4. Generate `.github/instructions/qa-framework.instructions.md` with QA agent behavior rules (15 rules, numbered 0-14, + ADO detection)
 5. Copy the `skills/` set to `.github/skills/` so the agent can load them on demand
 6. Create `qa/AGENT-NEXT-STEPS.md` with follow-up steps
+7. Install `qa/00-standards/agents-md-template.md`, a review-rulebook template to copy to
+   `AGENTS.md` at the repository root. `init` never writes a root `AGENTS.md` and `upgrade`
+   never touches one: it is project-owned
 
 ### Upgrading
 
@@ -76,9 +79,19 @@ npx qa-framework upgrade
 This overwrites **only** framework-owned files (skills, `qa-framework.instructions.md`,
 `QA-STRUCTURE-GUIDE.md`) and never touches your specs, test plans, automation code, or memory.
 
+A framework-owned file that your project edited is never lost. When it matches no version
+the framework shipped (a hand-written `.claude/commands/qa-*.md` included), `upgrade` first
+copies it to `.claude/qa-framework-backup/upgrade-to-<version>/`, under its own relative path
+without the leading dot (`.claude/rules/qa-framework.md` becomes `claude/rules/qa-framework.md`),
+then overwrites it and warns. `TRIAGE.md` in that folder lists, for each file, the lines your
+project added to the version it came from: move what is project-specific to a file you own,
+such as `.claude/rules/<project>.md`. A later run uses a new `-runN` folder, so no backup is
+ever overwritten; a run with nothing to back up creates no folder.
+
 If upgrading from a version that wrote to `.github/copilot-instructions.md`, `upgrade`
 automatically removes the QA section from that file (or deletes it if it contained only
 framework content), and creates `.github/instructions/qa-framework.instructions.md` instead.
+The original file is backed up first, like every file `upgrade` removes or moves.
 
 ---
 
@@ -105,8 +118,10 @@ qa-framework/
 │   ├── qa-test-plan/                 <- Stage 3: Plan de Pruebas (plan + TC table with steps)
 │   ├── qa-test-cases/                <- Stage 4: expand steps in Plan de Pruebas table
 │   ├── qa-automation/                <- Stage 5: implement Playwright automation
+│   ├── qa-api-integration/           <- Stage 5 (API track): API tests, catalog, contract, writes
 │   ├── qa-test-stabilization/        <- Stage 5b: stabilize failing tests
 │   ├── qa-maintenance/               <- Stage 6: update artifacts after app changes
+│   ├── qa-performance-k6/            <- Optional: targeted k6 performance runs and report
 │   └── qa-ado-integration/           <- Optional: sync with Azure DevOps
 │       (each skill contains SKILL.md + references/*.md)
 │
@@ -125,6 +140,7 @@ qa-framework/
 │   ├── defect-report.md
 │   ├── session-summary.md
 │   ├── qa-readme.md                  <- Template for qa/README.md
+│   ├── load-scaffold/k6/             <- k6 runner, safety guard, report builder, plan schema (qa/07-automation/load/k6/)
 │   └── automation-scaffold/          <- Files to bootstrap a Playwright E2E project
 │       ├── package.json
 │       ├── playwright.config.ts
@@ -178,7 +194,7 @@ qa/
 ├── 03-test-cases/               <- TC-*.md step-by-step docs (manual track; optional if fully automated)
 ├── 04-test-data/                <- Shared test data factories/seeders (optional - per-module data lives in 01-specs)
 ├── 05-test-execution/           <- Execution reports and results
-├── 06-defects/open|resolved/    <- Defect tracking
+├── 06-defects/                  <- Defect tracking: open|disputed|resolved|recommendations
 ├── 07-automation/               <- Playwright automation code and config
 │   ├── e2e/                     <- Playwright E2E project (self-contained)
 │   │   ├── playwright.config.ts
@@ -189,7 +205,8 @@ qa/
 │   │   ├── fixtures/test-helpers.ts
 │   │   └── tests/{module}/      <- Generated .spec.ts stubs per submodule
 │   ├── integration/             <- API / integration tests (k6, JMeter...)
-│   └── load/                    <- Load / performance tests (future)
+│   └── load/                    <- Load / performance tests
+│       └── k6/                  <- k6 runner, safety guard, report builder, plans/
 ├── 08-azure-integration/        <- Azure DevOps integration (optional)
 └── memory/                      <- Agent learnings and session notes
     └── INDEX.md
@@ -237,8 +254,10 @@ Skills map to the pipeline stages enforced by `.github/instructions/qa-framework
 | 3 | `qa-test-plan` | Generate Plan de Pruebas (plan + TC table with steps) | Both | `05-test-scenarios.md` exists |
 | 4 | `qa-test-cases` | Expand steps in Plan de Pruebas table | Both (optional) | Plan de Pruebas exists |
 | 5 | `qa-automation` | Implement Playwright tests | Automation | Specs approved, no PENDING-CODE |
+| 5 | `qa-api-integration` | Implement API tests (no browser) | Automation | Integration scaffold in `qa/07-automation/integration/` |
 | 5b | `qa-test-stabilization` | Stabilize failing tests | Automation | Failing tests exist |
 | 6 | `qa-maintenance` | Update artifacts after app changes | Both | Delivered change |
+| - | `qa-performance-k6` | Targeted k6 performance test and report (optional, no order dependency) | Automation | Endpoints known; load scaffold in `qa/07-automation/load/k6/` |
 | - | `qa-ado-integration` | Sync with Azure DevOps Test Plans | Both | Plan de Pruebas with steps exists |
 
 See [docs/skills-architecture.md](docs/skills-architecture.md) for the full design rationale.
@@ -248,7 +267,14 @@ See [docs/skills-architecture.md](docs/skills-architecture.md) for the full desi
 ## Claude Code Sprint Agents (optional)
 
 When `integrations.azureDevOps.sprintCycle.enabled` is `true`, `init` (only if missing) and
-`upgrade` (always, framework-owned) generate six Claude Code subagents under `.claude/agents/`:
+`upgrade` generate six Claude Code subagents under `.claude/agents/`. Each generated file ends
+with an ownership marker, `<!-- qa-framework:generated sha256=<hex> -->`, holding the hash of the
+content above it. On `upgrade`, a file whose marker still matches is overwritten; a file edited
+after generation is kept and reported with the template to merge from; a file without marker
+(generated before 1.14.0, or hand-written) is first copied to the run's backup folder,
+`.claude/qa-framework-backup/upgrade-to-<version>/claude/agents/<name>.md`, and then regenerated.
+The backup folder is outside `.claude/agents/` because Claude Code loads agents from that folder
+recursively. Backups made by 1.14.0-rc.6 in `.claude/qa-framework-backup/agents/` stay where they are.
 
 | Agent | What it does |
 |---|---|
@@ -276,10 +302,15 @@ Config keys read by the agents (all optional; defaults shown):
 - **0 MCP lanes** (no `parallelLanes`, `enabled: false`, or no lane with `mcpNamespace`): tools are
   `Read, Write, Edit, Grep, Glob, Bash` and the agent investigates through code, config, logs and the
   CLI runner, reporting browser-only hypotheses as blocked.
-- **1 or N MCP lanes**: every lane with an `mcpNamespace` (e.g. `mcp__playwright-qauser__`) adds its
-  15 Playwright MCP browser tools, in config order, plus a lane table and the mandatory
-  `lane-lock.js heartbeat` protocol. CLI-only lanes are skipped.
-- An invalid lane block or an `mcpNamespace` not matching `^mcp__[A-Za-z0-9_-]+__$` fails
+- **1 or N MCP lanes**: every lane with an `mcpNamespace` adds its 15 Playwright MCP browser tools,
+  in config order, plus a lane table and the mandatory `lane-lock.js heartbeat` protocol. CLI-only
+  lanes are skipped.
+- `mcpNamespace` accepts either the MCP server name as it appears in `.mcp.json`
+  (e.g. `"playwright-qauser"`, letters, digits, `-` and `_`) or its tool prefix
+  (`"mcp__playwright-qauser__"`). A server name is normalized to the prefix; both forms produce the
+  same agent.
+- An invalid lane block or an `mcpNamespace` that is neither form (for example a value with spaces,
+  or an incomplete prefix such as `"mcp__playwright"`) fails
   `qa-investigador` only: the other five agents are still written and the command exits 1.
   `qa-framework validate` reports the same problems.
 

@@ -16,7 +16,14 @@ const fs   = require('fs');
 const path = require('path');
 
 const { buildCommandContent, discoverSkillNames, commandFileName } = require('./lib/claude-commands');
-const { AGENT_NAMES, isSprintCycleEnabled, renderAllAgents } = require('./lib/claude-agents');
+const { AGENT_NAMES, isSprintCycleEnabled, renderAllAgents, stampGenerated } = require('./lib/claude-agents');
+const { DEFECT_CATEGORIES, DISPUTED_README, RECOMMENDATIONS_README } = require('./lib/defect-categories');
+const { renderRulesTemplate } = require('./lib/rules-template');
+
+// Version stamped into the installed agent rules and qa/README.md. Always the package
+// doing the install: the consumer's frameworkVersion is a one-time copy that nothing
+// updates, so reading it left both rule files on the scaffold-time version forever.
+const PACKAGE_VERSION = require(path.resolve(__dirname, '..', 'package.json')).version;
 
 // --- Parse args ---
 const args            = process.argv.slice(2);
@@ -86,9 +93,7 @@ const topLevelFolders = [
   '03-test-cases',
   '04-test-data',
   '05-test-execution',
-  '06-defects/open',
-  '06-defects/disputed',
-  '06-defects/resolved',
+  ...DEFECT_CATEGORIES.map((category) => `06-defects/${category}`),
   '07-automation/e2e/tests',
   '07-automation/e2e/tests/helpers/debug',
   '07-automation/e2e/tests/seeds',
@@ -102,17 +107,9 @@ for (const folder of topLevelFolders) {
   console.log(`  [created] ${path.relative(cwd, fullPath)}/`);
 }
 
-// --- 06-defects/disputed/README.md ---
-writeIfMissing(path.join(qaRoot, '06-defects', 'disputed', 'README.md'),
-`# 06-defects/disputed/
-
-Use this folder for defects where QA has reproducible evidence but the business or
-development team disputes whether the observed behavior is actually a defect.
-
-A defect stays here while the functional decision is pending. Once the team reaches
-a formal conclusion, move the file to open/ (confirmed defect) or resolved/ (accepted
-behavior or won't fix).
-`);
+// --- 06-defects/disputed/README.md and 06-defects/recommendations/README.md ---
+writeIfMissing(path.join(qaRoot, '06-defects', 'disputed', 'README.md'), DISPUTED_README);
+writeIfMissing(path.join(qaRoot, '06-defects', 'recommendations', 'README.md'), RECOMMENDATIONS_README);
 
 // --- qa/README.md ---
 const qaReadmeTemplate = path.resolve(__dirname, '..', 'templates', 'qa-readme.md');
@@ -120,7 +117,7 @@ if (fs.existsSync(qaReadmeTemplate)) {
   let readmeContent = fs.readFileSync(qaReadmeTemplate, 'utf8');
   readmeContent = readmeContent
     .replace(/\{PROJECT_DISPLAY_NAME\}/g, config.project?.displayName ?? config.project?.name ?? 'Project')
-    .replace(/\{VERSION\}/g, config.frameworkVersion ?? '1.0.0')
+    .replace(/\{VERSION\}/g, PACKAGE_VERSION)
     .replace(/\{LANGUAGE\}/g, config.conventions?.language ?? 'en')
     .replace(/\{QA_BASE_URL\}/g, config.project?.qaBaseUrl ?? '<QA_BASE_URL>');
   writeIfMissing(path.join(qaRoot, 'README.md'), readmeContent);
@@ -163,20 +160,12 @@ writeIfMissing(path.join(qaRoot, '03-test-cases', 'README.md'),
 `);
 
 // --- Standards placeholder ---
+// The list lives in scripts/lib/standards-docs.js, shared with upgrade: add a document there.
 const stdDir = path.join(qaRoot, '00-standards');
-writeIfMissing(path.join(stdDir, 'naming-conventions.md'), `# Naming Conventions\n\n> Fill in per your project. See keber/qa-framework docs/spec-driven-philosophy.md.\n`);
-writeIfMissing(path.join(stdDir, 'bug-report-template.md'), fs.readFileSync(
-  path.resolve(__dirname, '..', 'templates', 'defect-report.md'), 'utf8'
-));
-writeIfMissing(path.join(stdDir, 'test-case-template.md'), fs.readFileSync(
-  path.resolve(__dirname, '..', 'templates', 'test-case.md'), 'utf8'
-));
-writeIfMissing(path.join(stdDir, 'execution-report-template.md'), fs.readFileSync(
-  path.resolve(__dirname, '..', 'templates', 'execution-report.md'), 'utf8'
-));
-writeIfMissing(path.join(stdDir, 'test-data-guidelines.md'), fs.readFileSync(
-  path.resolve(__dirname, '..', 'templates', 'test-data-guidelines.md'), 'utf8'
-));
+const { STANDARDS_DOCS, standardsDocContent } = require('./lib/standards-docs');
+for (const doc of STANDARDS_DOCS) {
+  writeIfMissing(path.join(stdDir, doc.file), standardsDocContent(doc));
+}
 
 // --- Per-module folders ---
 const modules = config.modules ?? [];
@@ -261,12 +250,12 @@ for (const file of ['playwright.config.ts', 'global-setup.ts', '.env.example', '
     console.log(`  [created] ${path.relative(cwd, dest)}`);
   }
 }
-// Lane scripts: the lane lock plus its config reader and global-setup guards. Plain
-// CommonJS so they run as a CLI and stay testable with `node --test` without pulling
+// Lane scripts: the lane lock plus its config reader and global-setup guards, and the
+// shell-free launcher of opt-in Playwright projects (run-opt-in.js). Plain CommonJS so they run as a CLI and stay testable with `node --test` without pulling
 // in a TypeScript test runner.
 const laneScriptsDir = path.join(e2eScaffoldDir, 'scripts');
 fs.mkdirSync(laneScriptsDir, { recursive: true });
-for (const file of ['lane-config.js', 'lane-lock.js', 'global-setup-guards.js']) {
+for (const file of ['lane-config.js', 'lane-lock.js', 'global-setup-guards.js', 'run-opt-in.js']) {
   const dest = path.join(laneScriptsDir, file);
   if (!fs.existsSync(dest)) {
     fs.copyFileSync(path.join(scaffoldSrc, 'scripts', file), dest);
@@ -276,7 +265,7 @@ for (const file of ['lane-config.js', 'lane-lock.js', 'global-setup-guards.js'])
 
 const fixturesDir = path.join(e2eScaffoldDir, 'fixtures');
 fs.mkdirSync(fixturesDir, { recursive: true });
-for (const file of ['auth.ts', 'test-helpers.ts', 'base.ts']) {
+for (const file of ['auth.ts', 'test-helpers.ts', 'base.ts', 'defects.ts']) {
   const dest = path.join(fixturesDir, file);
   if (!fs.existsSync(dest)) {
     fs.copyFileSync(path.join(scaffoldSrc, 'fixtures', file), dest);
@@ -287,6 +276,20 @@ for (const file of ['auth.ts', 'test-helpers.ts', 'base.ts']) {
 // --- Integration scaffold (lives in 07-automation/integration/) ---
 const integrationDir      = path.join(automationDir, 'integration');
 const integrationScaffold = path.resolve(__dirname, '..', 'templates', 'integration-scaffold');
+const INTEGRATION_GUARD_FILES = [
+  'scripts/api-guard.js',
+  'scripts/hard-exclusions.js',
+  'scripts/run-write-tests.js',
+  'fixtures/base.ts',
+  'fixtures/read-catalog.ts',
+  'fixtures/write-catalog.ts',
+  'fixtures/project-exclusions.ts',
+  'fixtures/contract.ts',
+  'tests/security/read-only-guard.spec.ts',
+  'tests/security/catalogs.spec.ts',
+  'tests/security/no-session.spec.ts',
+  'tests/write/example-write-cycle.spec.ts',
+];
 fs.mkdirSync(integrationDir, { recursive: true });
 for (const file of ['package.json', 'playwright.config.ts', 'global-setup.ts', 'README.md', '.env.example']) {
   const dest = path.join(integrationDir, file);
@@ -302,10 +305,37 @@ if (!fs.existsSync(exampleSpec)) {
   fs.copyFileSync(path.join(integrationScaffold, 'tests', 'example.spec.ts'), exampleSpec);
   console.log(`  [created] ${path.relative(cwd, exampleSpec)}`);
 }
+// Read-only guard and write gates (qa/00-standards/write-safety-policy.md): the guard
+// logic in plain CommonJS under scripts/, the Playwright fixtures and catalogs, and
+// the example security and write tests. Never overwrites an existing file.
+for (const rel of INTEGRATION_GUARD_FILES) {
+  const dest = path.join(integrationDir, ...rel.split('/'));
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(integrationScaffold, ...rel.split('/')), dest);
+    console.log(`  [created] ${path.relative(cwd, dest)}`);
+  }
+}
 
 // --- Load test placeholder ---
 writeIfMissing(path.join(automationDir, 'load', 'README.md'),
 `# Load Tests\n\n> Placeholder for load and performance tests.\n> Each tool gets its own subdirectory (e.g. k6/, jmeter/).\n`);
+
+// --- k6 load scaffold (lives in 07-automation/load/k6/) ---
+// Runner, safety guard, k6 script, report builder, plan schema and example plan
+// (skills/qa-performance-k6). Never overwrites an existing file.
+const { LOAD_SCAFFOLD_FILES, LOAD_SCAFFOLD_GITIGNORE } = require('./lib/load-scaffold-files');
+const k6Dir       = path.join(automationDir, 'load', 'k6');
+const k6Scaffold  = path.resolve(__dirname, '..', 'templates', 'load-scaffold', 'k6');
+for (const rel of LOAD_SCAFFOLD_FILES) {
+  const dest = path.join(k6Dir, ...rel.split('/'));
+  if (!fs.existsSync(dest)) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(k6Scaffold, ...rel.split('/')), dest);
+    console.log(`  [created] ${path.relative(cwd, dest)}`);
+  }
+}
+writeIfMissing(path.join(k6Dir, '.gitignore'), LOAD_SCAFFOLD_GITIGNORE);
 
 // --- ADO integration placeholder ---
 const adoDir = path.join(qaRoot, '08-azure-integration');
@@ -339,8 +369,7 @@ const githubDir         = path.join(cwd, '.github');
 const copilotInstrPath  = path.join(githubDir, 'instructions', 'qa-framework.instructions.md');
 
 const instrTemplatePath = path.resolve(__dirname, '..', 'templates', 'qa-framework.instructions.md');
-const copilotInstrContent = fs.readFileSync(instrTemplatePath, 'utf8')
-  .replace('{{VERSION}}', config.frameworkVersion ?? '1.0.0');
+const copilotInstrContent = renderRulesTemplate(fs.readFileSync(instrTemplatePath, 'utf8'), PACKAGE_VERSION, config);
 writeIfMissing(copilotInstrPath, copilotInstrContent);
 
 // --- .claude/commands/qa-*.md - thin wrappers pointing at .github/skills/ ---
@@ -353,8 +382,7 @@ for (const skillName of discoverSkillNames(skillsSrc)) {
 // --- .claude/rules/qa-framework.md - always-loaded rules (Claude Code equivalent of applyTo: '**') ---
 const claudeRulesPath  = path.join(cwd, '.claude', 'rules', 'qa-framework.md');
 const rulesTemplatePath = path.resolve(__dirname, '..', 'templates', 'qa-framework.rules.md');
-const claudeRulesContent = fs.readFileSync(rulesTemplatePath, 'utf8')
-  .replace('{{VERSION}}', config.frameworkVersion ?? '1.0.0');
+const claudeRulesContent = renderRulesTemplate(fs.readFileSync(rulesTemplatePath, 'utf8'), PACKAGE_VERSION, config);
 writeIfMissing(claudeRulesPath, claudeRulesContent);
 
 // --- .claude/agents/qa-*.md - optional ANALISIS/PLAN sprint-cycle mode (Claude Code only) ---
@@ -372,7 +400,8 @@ if (isSprintCycleEnabled(config)) {
       agentFailures.push(agent);
       continue;
     }
-    writeIfMissing(path.join(claudeAgentsDest, agent.fileName), agent.content);
+    // Stamped with the ownership marker so a later upgrade can tell it from an edit.
+    writeIfMissing(path.join(claudeAgentsDest, agent.fileName), stampGenerated(agent.content));
   }
 }
 
@@ -415,6 +444,12 @@ cd qa/07-automation/integration && npm install
 - Copy \`qa/07-automation/e2e/.env.example\` -> \`qa/07-automation/e2e/.env\` and fill in credentials
 - Copy \`qa/07-automation/integration/.env.example\` -> \`qa/07-automation/integration/.env\` and fill in credentials
 - Add both \`.env\` files and both \`.auth/\` folders to \`.gitignore\`
+
+### 4. Optional: review rulebook (AGENTS.md)
+If the repository has no \`AGENTS.md\` at its root, copy \`qa/00-standards/agents-md-template.md\`
+to \`AGENTS.md\` and fill in its placeholders with the user. It gives reviewers rule IDs to cite,
+a register of tracked exceptions and a list of what NOT to report. If an \`AGENTS.md\` already
+exists, do not replace it: offer to merge the sections it lacks. The framework never edits it.
 `;
 const nextStepsPath = path.join(qaRoot, 'AGENT-NEXT-STEPS.md');
 writeIfMissing(nextStepsPath, nextStepsContent);

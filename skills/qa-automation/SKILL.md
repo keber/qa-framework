@@ -19,13 +19,17 @@ description: >
 
 > **Pipeline rule**: Never automate a TC whose spec contains `PENDING-CODE`. Resolve spec gaps first.
 
+> **API tests** (Playwright `APIRequestContext`, no browser, in `qa/07-automation/integration/`)
+> are the API track of this stage: use the `qa-api-integration` skill
+> (`../qa-api-integration/SKILL.md`), not this one.
+
 ---
 
 ## Inputs Required
 
 1. `qa/01-specifications/{module}/` - full spec set for target submodule
 2. `qa/07-automation/e2e/playwright.config.ts` - confirm project name maps to submodule tag
-3. `qa/07-automation/e2e/fixtures/auth.ts` - identify available auth fixtures
+3. `qa/qa-framework.config.json` -> `parallelLanes` - the lanes (one account and role each) whose `storageState` the tests start from
 4. TC list (from test plan or Stage 4) - defines which TCs to automate in this session
 5. `qa/qa-framework.config.json` -> screenshotPath, automationRoot
 
@@ -64,7 +68,8 @@ The cost of one inspection run is far lower than 10+ debugging iterations.**
 Before writing a line of code:
 - Search all spec files for `PENDING-CODE` - stop and flag if found
 - Confirm `playwright.config.ts` exists; scaffold it if missing using `references/config-checklist.md`
-- Verify `fixtures/auth.ts` has the roles required by this submodule
+- Verify a lane exists for every role this submodule needs; a missing role is a new lane, never a login inside the test
+- Decide whether each test belongs to the default suite or to an opt-in project (`*.writes.spec.ts`, `*.slow.spec.ts`, `*.login.spec.ts`): `references/session-and-opt-in-projects.md`
 
 ### Step 1b - Decide POM vs inline locators
 
@@ -85,7 +90,7 @@ Required scaffold elements:
 - `import { test, expect } from '@playwright/test'`
 - `const EXEC_IDX = Math.floor(Date.now() / 60_000) % 100_000` (prevents DB conflicts in parallel runs)
 - `test.describe('{Submodule Name}', () => { ... })`
-- Use fixture-based auth (never hardcode credentials)
+- Start from the lane `storageState`: **tests never log in**. Login happens only in `global-setup.ts`, so no credential reaches a trace, video or screenshot. Only a test of the login flow itself calls `loginAs()`, in a `*.login.spec.ts` file run by the opt-in `login-flow` project (`references/session-and-opt-in-projects.md`)
 
 ### Step 3 - Implement tests in priority order
 
@@ -109,8 +114,26 @@ For each TC:
 Every assertion must be verified against the spec, not against the app's 
 observed output.
 
-**Rule**: if the app does X but the spec requires NOT X, use `test.fail()` 
-with the correct assertion - do not adapt the assertion to match the app.
+**Rule**: if the app does X but the spec requires NOT X, keep the correct assertion
+and mark the test with the open defect - do not adapt the assertion to match the app.
+Use the scaffold helper `fixtures/defects.ts`:
+
+- `expectOpenDefect(id, reason, assertions)` around the pure assertions (expected
+  failure while the defect reproduces, red with `no longer reproduces` when it stops);
+- `InfraError` for session, availability, response-shape, timeout and selector
+  failures, which must never count as the defect reproducing;
+- order: every action and observation first, unknowns raised as `InfraError`, the
+  marker only immediately before the pure assertions;
+- check a new or changed marked test once with `DEFECTS_DIAG=1` (marker disabled):
+  it must fail on the spec assertion itself.
+
+A finding that violates no business rule (usability, accessibility, testability,
+technical debt) is not a defect: it is filed in `qa/06-defects/recommendations/` and
+never gets a defect marker or a `test.fail()`. Without a spec rule there is nothing to
+assert.
+
+Full guide and example: `references/defect-polarity.md`. API tests apply the same
+polarity as described in `../qa-api-integration/SKILL.md`.
 
 Red flags that require review before proceeding:
 - `expect(X).toBe(false)` where the spec describes a positive condition
@@ -157,10 +180,12 @@ Before marking the submodule as ✅ Automation Complete:
 | Pattern | When to use |
 |---|---|
 | `EXEC_IDX` | Any TC that creates persistent data |
-| `auth-fixture` | All authenticated TCs |
+| `auth-fixture` | All authenticated TCs: lane `storageState` from global setup, never a login in the test (`references/session-and-opt-in-projects.md`) |
+| `opt-in-project` | TCs that write, are slow, or test the login flow: file suffix + `npm run test:<name>` |
 | `fast-fail` | Element state checks where the default timeout would cause silent hangs |
 | `email-intercept` | Email verification flows |
-| `skip-conditional` | TCs blocked by a known app defect (DEF-xxx) |
+| `skip-conditional` | TCs that cannot run at all because of a known app defect (DEF-xxx) |
+| `open-defect` | TCs that run but whose spec assertion fails because of an open defect (`references/defect-polarity.md`) |
 | `beforeAll-setup` | Shared precondition across TC group |
 | `password-env` | Any credential usage |
 | `afterAll-cleanup` | When a test assigns, creates, or modifies persistent data |

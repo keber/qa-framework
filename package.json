@@ -1,6 +1,6 @@
 {
   "name": "@keber/qa-framework",
-  "version": "1.13.2",
+  "version": "1.14.0",
   "description": "Reusable spec-driven QA framework for IDE-agent-assisted automated testing. Installable as an npm package. Provides structure, templates, agent instructions, and optional integrations for Playwright and Azure DevOps.",
   "keywords": [
     "qa",
@@ -24,6 +24,7 @@
     "validate": "node scripts/cli.js validate",
     "check-accents": "node scripts/check-spanish-accents.js",
     "check-chars": "node scripts/check-forbidden-chars.js",
+    "build:ownership-manifest": "node scripts/build-ownership-manifest.js",
     "test": "node --test test/*.test.js",
     "version": "node scripts/sync-version.js && git add README.md .github/copilot-instructions.md qa-framework.config.json"
   },
@@ -31,9 +32,16 @@
     "skills/",
     "templates/",
     "docs/**/*.md",
+    "!docs/upstream-candidates.md",
+    "!docs/autonomous-release-plan.md",
+    "!docs/review-wave2.md",
+    "!docs/review-wave3.md",
+    "!docs/release-report-1.14.0.md",
+    "!docs/proposals/azure-load-testing.md",
     "examples/",
     "integrations/",
     "scripts/",
+    "!scripts/build-ownership-manifest.js",
     "README.md",
     "CHANGELOG.md",
     "qa-framework.config.json"
